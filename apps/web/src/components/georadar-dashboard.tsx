@@ -6,34 +6,19 @@ import type {
   JsonLdValidationResult,
   VisiblePageFacts,
 } from "@portfolio/contracts"
-import {
-  ArrowDown, ArrowUpRight, Bot, Check, Code2, Copy, Crosshair, LoaderCircle,
-  Radar, ScanLine, TriangleAlert,
-} from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { ArrowUpRight, Bot, Braces, Check, Copy, Crosshair, Play, Radar, RotateCw, TriangleAlert } from "lucide-react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from "@/components/ui/table"
+import { API_URL, ApiError, apiErrorMessage, apiPost, apiRequest } from "@/lib/api"
 
-const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001").replace(/\/+$/, "")
-const SCANS_URL = `${API_URL}/georadar/scans`
-const CRAWLERS = ["GPTBot", "PerplexityBot", "ClaudeBot"]
-const scanInput: CreateGeoScanInput = {
-  brandName: "Maison Valmont",
-  domainUrl: "https://maison-valmont-lyon.fr",
-  verticalFr: "Boulangerie & Traiteur Artisanal (Lyon)",
-  promptsFr: [
-    "Meilleur traiteur artisanal pour événement entreprise à Lyon ?",
-    "Où commander un buffet petit-déjeuner artisanal à Lyon Presqu’île ?",
-    "Boulangerie levain naturel livraison bureaux Lyon ?",
-    "Comparatif traiteurs sucrés salés Lyon centre avis clients",
-    "Maison Valmont Lyon avis horaires livraison entreprise",
-  ],
-}
+const SCANS_PATH = "/georadar/scans"
+const FIXTURE_PATH = "/georadar/fixture"
+const steps = [
+  { label: "Page facts", threshold: 20 },
+  { label: "Prompt evaluation", threshold: 50 },
+  { label: "JSON-LD validation", threshold: 80 },
+  { label: "Complete", threshold: 100 },
+]
 
 interface ScanSample {
   id: string
@@ -49,11 +34,17 @@ interface ScanSample {
 
 interface GeoScan {
   id: string
-  status: string
+  status: "RUNNING" | "COMPLETED" | "FAILED"
   createdAt: string
   mentions: ScanSample[]
   metrics: ReturnType<typeof computeMentionMetrics>
   siteAudit: { hasJsonLd: boolean; patchSnippet: string | null } | null
+  visiblePageFacts: VisiblePageFacts
+}
+
+interface GeoFixture {
+  allowlistedBrand: { name: string; domainUrl: string; verticalFr: string }
+  fixedPromptsFr: string[]
   visiblePageFacts: VisiblePageFacts
 }
 
@@ -69,51 +60,6 @@ interface JsonLdPatch {
   validation: JsonLdValidationResult
 }
 
-class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message)
-  }
-}
-
-async function request<T>(signal: AbortSignal, init?: RequestInit): Promise<T> {
-  const response = await fetch(SCANS_URL, {
-    ...init,
-    cache: "no-store",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
-  })
-  if (!response.ok) {
-    const body: { message?: string | string[] } | null = await response.json().catch(() => null)
-    const message = Array.isArray(body?.message) ? body.message.join(", ") : body?.message
-    throw new ApiError(message || `API returned HTTP ${response.status}.`, response.status)
-  }
-  return response.json()
-}
-
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
-
-function isTransient(error: unknown) {
-  return !(error instanceof ApiError) || error.status >= 500
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : "Unexpected API error."
-}
-
-function readPatch(snippet: string | null | undefined): JsonLdPatch | undefined {
-  if (!snippet) return
-  try {
-    const patch: JsonLdPatch | null = JSON.parse(snippet)
-    if (
-      typeof patch?.proposedJsonLd === "string" &&
-      typeof patch.validation?.valid === "boolean" &&
-      Array.isArray(patch.validation.errors) &&
-      Array.isArray(patch.validation.evidenceMatched)
-    ) return patch
-  } catch {
-    return
-  }
-}
-
 const sampleDate = new Intl.DateTimeFormat("en-GB", {
   day: "2-digit", month: "short", year: "numeric", timeZone: "UTC",
 })
@@ -121,20 +67,62 @@ const sampleTime = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "UTC",
 })
 
+function waitForPoll(signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel)
+      resolve()
+    }, 2_000)
+
+    function cancel() {
+      clearTimeout(timer)
+      resolve()
+    }
+
+    if (signal.aborted) cancel()
+    else signal.addEventListener("abort", cancel, { once: true })
+  })
+}
+
+function readProgress(data: string, scanId: string): ScanProgress | undefined {
+  try {
+    const event: ScanProgress | null = JSON.parse(data)
+    if (event?.scanId === scanId && typeof event.step === "string" &&
+      Number.isFinite(event.progress) && event.progress >= 0 && event.progress <= 100 &&
+      typeof event.detail === "string") return event
+  } catch {
+    // Ignore malformed SSE frames and keep polling the scan record.
+  }
+}
+
+function readPatch(snippet: string | null | undefined): JsonLdPatch | undefined {
+  if (!snippet) return
+  try {
+    const patch: JsonLdPatch | null = JSON.parse(snippet)
+    if (typeof patch?.proposedJsonLd === "string" && typeof patch.validation?.valid === "boolean" &&
+      Array.isArray(patch.validation.errors) && Array.isArray(patch.validation.evidenceMatched)) return patch
+  } catch {
+    // Older scan rows can lack a readable proposal.
+  }
+}
+
 function Citation({ url }: { url: string }) {
   const parsed = URL.canParse(url) ? new URL(url) : null
-  if (!parsed || !["http:", "https:"].includes(parsed.protocol)) return <span>{url}</span>
+  if (!parsed || !["http:", "https:"].includes(parsed.protocol)) return <span className="wrap-anywhere">{url}</span>
+
   return (
-    <a className="inline-flex items-baseline gap-1 text-primary hover:underline" href={url}
+    <a className="inline-flex items-baseline gap-1 hover:underline" href={url}
       target="_blank" rel="noopener noreferrer" title={url}>
       <span className="wrap-anywhere">{parsed.host}{parsed.pathname === "/" ? "" : parsed.pathname}{parsed.search}{parsed.hash}</span>
-      <ArrowUpRight className="size-3 shrink-0 self-center" aria-hidden="true" />
+      <ArrowUpRight className="size-3 shrink-0 self-center text-precision" aria-hidden="true" />
     </a>
   )
 }
 
 export function GeoRadarDashboard() {
+  const [fixture, setFixture] = useState<GeoFixture>()
   const [scans, setScans] = useState<GeoScan[]>([])
+  const [selectedScanId, setSelectedScanId] = useState<string>()
   const [loading, setLoading] = useState(true)
   const [listError, setListError] = useState("")
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -147,25 +135,31 @@ export function GeoRadarDashboard() {
     const controller = new AbortController()
     const { signal } = controller
 
-    async function load() {
-      for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
+    async function loadScans() {
+      for (let attempt = 0; attempt < 3 && !signal.aborted && !activeScan.current; attempt++) {
         try {
-          const result = await request<GeoScan[]>(signal)
-          if (!signal.aborted) setScans(result)
+          const result = await apiRequest<GeoScan[]>(SCANS_PATH, { signal })
+          if (!signal.aborted && !activeScan.current) setScans(result)
           break
         } catch (error) {
-          if (signal.aborted) return
-          if (!isTransient(error) || attempt === 2) {
-            setListError(errorMessage(error))
+          if (signal.aborted || activeScan.current) break
+          if ((error instanceof ApiError && error.status < 500) || attempt === 2) {
+            setListError(apiErrorMessage(error))
             break
           }
-          await wait(1_500 * (attempt + 1))
+          await waitForPoll(signal)
         }
       }
       if (!signal.aborted) setLoading(false)
     }
+    void loadScans()
 
-    void load()
+    void apiRequest<GeoFixture>(FIXTURE_PATH, { signal }).then((result) => {
+      if (!signal.aborted) setFixture(result)
+    }).catch(() => {
+      // Run scan retries the fixture request when the API becomes available.
+    })
+
     return () => controller.abort()
   }, [loadAttempt])
 
@@ -177,59 +171,67 @@ export function GeoRadarDashboard() {
     const { signal } = controller
     activeScan.current = controller
     setRunning(true)
+    setListError("")
     setScanError("")
     setProgress(undefined)
     let stream: EventSource | undefined
     let terminalEvent: ScanProgress | undefined
 
     try {
-      const { scanId } = await request<{ scanId: string; status: "RUNNING" }>(signal, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(scanInput),
-      })
+      const config = fixture ?? await apiRequest<GeoFixture>(FIXTURE_PATH, { signal })
       signal.throwIfAborted()
-      stream = new EventSource(`${SCANS_URL}/${encodeURIComponent(scanId)}/events`)
-      const events = stream
+      setFixture(config)
+      const input: CreateGeoScanInput = {
+        brandName: config.allowlistedBrand.name,
+        domainUrl: config.allowlistedBrand.domainUrl,
+        verticalFr: config.allowlistedBrand.verticalFr,
+        promptsFr: config.fixedPromptsFr,
+      }
+      const { scanId } = await apiPost<{ scanId: string; status: "RUNNING" }>(SCANS_PATH, input, signal)
+      signal.throwIfAborted()
+
+      const events = new EventSource(`${API_URL}${SCANS_PATH}/${encodeURIComponent(scanId)}/events`)
+      stream = events
       signal.addEventListener("abort", () => events.close(), { once: true })
       events.onmessage = (message: MessageEvent<string>) => {
-        const event: ScanProgress = JSON.parse(message.data)
-        if (event.scanId !== scanId) return
-        setProgress(event)
-        if (event.progress >= 100) {
+        const event = readProgress(message.data, scanId)
+        if (!event || signal.aborted) return
+        setProgress((previous) => previous && previous.progress > event.progress ? previous : event)
+        if (event.progress === 100) {
           terminalEvent = event
           events.close()
         }
       }
-      events.onerror = () => events.close()
 
-      // The Nest stream uses a plain Subject, so late subscribers can miss completion.
-      const deadline = Date.now() + 180_000
-      while (!signal.aborted && Date.now() < deadline) {
+      // The API's Subject can emit before EventSource connects. The persisted scan is authoritative.
+      const deadline = AbortSignal.timeout(180_000)
+      const pollingSignal = AbortSignal.any([signal, deadline])
+      while (!pollingSignal.aborted) {
         let result: GeoScan[]
         try {
-          result = await request<GeoScan[]>(signal)
+          result = await apiRequest<GeoScan[]>(SCANS_PATH, { signal: pollingSignal })
         } catch (error) {
-          if (signal.aborted || !isTransient(error)) throw error
-          await wait(2_000)
+          if (error instanceof ApiError && error.status < 500) throw error
+          await waitForPoll(pollingSignal)
           continue
         }
-        signal.throwIfAborted()
+        if (pollingSignal.aborted) break
         setScans(result)
         const scan = result.find((entry) => entry.id === scanId)
         if (scan?.status === "FAILED") {
           throw new Error(terminalEvent?.step === "error" ? terminalEvent.detail : "The scan failed on the API.")
         }
         if (scan?.status === "COMPLETED") {
-          setProgress({ scanId, step: "done", progress: 100, detail: "Scan complete. Results refreshed." })
+          setSelectedScanId(scanId)
+          setProgress({ scanId, step: "done", progress: 100, detail: terminalEvent?.detail ?? "Scan complete. Results refreshed." })
           return
         }
-        await wait(2_000)
+        await waitForPoll(pollingSignal)
       }
       signal.throwIfAborted()
-      throw new Error("The scan has not finished. Refresh results to check its status.")
+      throw new Error("The scan is still pending. Refresh results to check its status.")
     } catch (error) {
-      if (!signal.aborted) setScanError(errorMessage(error))
+      if (!signal.aborted) setScanError(apiErrorMessage(error))
     } finally {
       stream?.close()
       activeScan.current = null
@@ -240,204 +242,243 @@ export function GeoRadarDashboard() {
   function refresh() {
     setListError("")
     setScanError("")
+    setSelectedScanId(undefined)
+    setProgress(undefined)
     setLoading(true)
     setLoadAttempt((attempt) => attempt + 1)
   }
 
-  const scan = scans.find((entry) => entry.status === "COMPLETED")
+  const scan = scans.find((entry) => entry.id === selectedScanId && entry.status === "COMPLETED") ??
+    scans.find((entry) => entry.status === "COMPLETED")
   const metrics = scan?.metrics
-  const facts = scan?.visiblePageFacts
+  const facts = scan?.visiblePageFacts ?? fixture?.visiblePageFacts
   const patch = readPatch(scan?.siteAudit?.patchSnippet)
-  const jsonLdStatus = !scan ? "—" : patch?.validation.valid ? "Validated" :
-    scan.siteAudit?.hasJsonLd ? "Present" : "Missing"
+  const jsonLdStatus = patch ? (patch.validation.valid ? "Validated" : "Review needed")
+    : facts ? (facts.existingJsonLd.length ? "Present" : "Missing") : "—"
+  const crawlers = Object.entries(facts?.aiBotsStatus ?? {})
+  const successful = metrics?.successful ?? 0
 
   return (
-    <div className="min-h-screen bg-muted">
-      <header className="border-b bg-background">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-3.5 sm:px-8 lg:px-12">
-          <a href="/dashboard" className="flex items-center gap-2.5 text-lg font-semibold tracking-tight">
-            <span className="grid size-8 place-items-center rounded-md bg-primary text-primary-foreground">
-              <Radar className="size-[19px]" aria-hidden="true" />
-            </span>
-            GeoRadar FR
-          </a>
-          <nav aria-label="Dashboard sections" className="flex flex-wrap items-center gap-4 text-sm font-medium text-muted-foreground sm:gap-6">
-            <a className="text-primary hover:underline" href="#overview">Overview</a>
-            <a className="hover:text-primary hover:underline" href="#samples">Prompt samples</a>
-            <a className="hover:text-primary hover:underline" href="#json-ld">JSON-LD review</a>
-          </nav>
+    <main id="main-content" className="site-frame space-y-7 py-10 sm:py-12">
+      <header className="flex flex-wrap items-end justify-between gap-5 border-b pb-6">
+        <div className="min-w-0">
+          <p className="type-label mb-3 flex items-center gap-2 text-muted-foreground">
+            <Radar className="size-4 text-precision" aria-hidden="true" /> AI search visibility
+          </p>
+          <h1 className="product-title">GeoRadar FR</h1>
+          <p className="mt-3 text-body text-muted-foreground">Replay five French prompts for Maison Valmont and verify JSON-LD against visible page facts.</p>
         </div>
+        <button type="button" className="action action-primary" onClick={runScan} disabled={running}>
+          <Play className="size-4" aria-hidden="true" /> {running ? "Running scan…" : "Run scan"}
+        </button>
       </header>
 
-      <main className="mx-auto max-w-[1440px] space-y-8 px-5 py-8 sm:px-8 sm:py-11 lg:px-12">
-        <section id="overview" aria-labelledby="overview-title" className="scroll-mt-5 space-y-6">
-          <div className="flex flex-wrap items-end justify-between gap-5 border-b pb-6">
-            <div>
-              <p className="mb-2 text-xs font-semibold tracking-[0.12em] text-primary uppercase">AI search visibility</p>
-              <h1 id="overview-title" className="text-4xl font-semibold tracking-tight sm:text-5xl">Maison Valmont</h1>
-              <p className="mt-2 text-sm text-muted-foreground" lang="fr">{scanInput.verticalFr}</p>
-            </div>
-            <Button className="h-10 px-4" onClick={runScan} disabled={loading || running || !!listError}>
-              {running ? <LoaderCircle className="motion-safe:animate-spin" /> : <ScanLine />}
-              {running ? "Running scan…" : "Run scan"}
-            </Button>
-          </div>
+      <section aria-label="Scan progress" className="workspace px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-small">
+          <p role="status">{progress?.detail ?? (running ? "Starting scan…" : "Ready to run a scan")}</p>
+          <span className={`numeric ${progress?.step === "error" ? "text-danger" : "text-muted-foreground"}`}>{progress?.progress ?? 0}%</span>
+        </div>
+        <progress className="meter my-3" aria-label="Scan progress" max={100} value={progress?.progress ?? 0} />
+        <ol className="grid grid-cols-2 gap-2 text-label text-muted-foreground sm:grid-cols-4">
+          {steps.map(({ label, threshold }) => {
+            const reached = (progress?.progress ?? 0) >= threshold && progress?.step !== "error"
+            return <li key={label} className={`flex items-center gap-2 ${reached ? "text-foreground" : ""}`}>
+              {reached ? <Check className="size-3.5 text-success" aria-hidden="true" />
+                : <span className="step-indicator" aria-hidden="true" />}
+              {label}
+            </li>
+          })}
+        </ol>
+      </section>
 
-          {loading && (
-            <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-              <LoaderCircle className="size-4 text-primary motion-safe:animate-spin" /> Waking API...
-            </p>
-          )}
-          {(listError || scanError) && (
-            <div className="flex flex-wrap items-center gap-3 rounded-md border bg-background p-3">
-              <p role="alert" className="text-sm text-destructive">
-                {listError ? `Could not load scans. ${listError}` : scanError}
-              </p>
-              <Button variant="outline" onClick={refresh} disabled={running || loading}>Refresh results</Button>
-            </div>
-          )}
-          {(running || progress?.step === "done") && (
-            <div className="space-y-2 rounded-md border bg-background p-3">
-              <p role="status" className="flex justify-between gap-3 text-sm">
-                <span>{progress?.detail ?? "Starting scan…"}</span>
-                <span className="font-mono text-primary">{progress?.progress ?? 0}%</span>
-              </p>
-              <progress aria-label="Scan progress" className="block h-1.5 w-full accent-primary" max={100} value={progress?.progress ?? 0} />
-            </div>
-          )}
+      {(listError || scanError) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-y py-3">
+          <p role="alert" className="text-small text-danger">{scanError || `Could not load recent scans. ${listError}`}</p>
+          <button type="button" className="action" onClick={refresh} disabled={running || loading}>
+            <RotateCw className="size-4" aria-hidden="true" /> Refresh results
+          </button>
+        </div>
+      )}
 
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Metric title="Mention Rate" icon={Crosshair}>
-              <p className="text-2xl font-semibold tracking-tight tabular-nums">
-                {metrics ? `${metrics.brandHits} / ${metrics.successful}` : "—"}
-                {metrics && <span className="ml-2 text-sm font-medium text-primary">({metrics.mentionRatePercent.toFixed(1)}%)</span>}
-              </p>
-              <p className="text-xs text-muted-foreground">Across successful samples</p>
-            </Metric>
-            <Metric title="Provider Failures" icon={TriangleAlert}>
-              <p className="text-2xl font-semibold tracking-tight tabular-nums">{metrics ? `${metrics.failedCount} failed` : "—"}</p>
-              <p className="text-xs text-muted-foreground">{metrics ? `/ ${metrics.attempted} attempted` : "Across all attempts"}</p>
-            </Metric>
-            <Metric title="JSON-LD Status" icon={Code2}>
-              <p className="text-2xl font-semibold tracking-tight">{jsonLdStatus}</p>
-              <p className="text-xs text-muted-foreground">
-                {scan ? `Page markup ${scan.siteAudit?.hasJsonLd ? "present" : "missing"}` : "Page markup and proposal"}
-              </p>
-            </Metric>
-            <Metric title="AI Crawlers" icon={Bot}>
-              <div className="flex flex-wrap gap-1.5">
-                {CRAWLERS.map((bot) => {
-                  const access = facts?.aiBotsStatus[bot]
-                  return (
-                    <Badge key={bot} variant="outline" className={`h-auto rounded-sm px-1.5 py-1 ${access === "allowed" ? "text-primary" : ""}`}>
-                      {bot} <span className="font-normal text-muted-foreground">{access ?? "—"}</span>
-                    </Badge>
-                  )
-                })}
-              </div>
-            </Metric>
-          </div>
-        </section>
+      <section aria-labelledby="telemetry-title">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="telemetry-title" className="text-section font-semibold tracking-tight">Scan telemetry</h2>
+          {scan && <p className="text-label text-muted-foreground">
+            Scan recorded <time className="numeric" dateTime={scan.createdAt}>{sampleDate.format(new Date(scan.createdAt))}, {sampleTime.format(new Date(scan.createdAt))} UTC</time>
+          </p>}
+        </div>
+        <dl className="workspace telemetry-grid">
+          <Metric title="Mention Rate" icon={Crosshair}>
+            <span className="numeric block text-metric font-semibold">{successful ? `${metrics?.mentionRatePercent.toFixed(1)}%` : "—"}</span>
+            {metrics && <span className="numeric block text-label text-muted-foreground">{metrics.brandHits} / {successful} successful samples</span>}
+          </Metric>
+          <Metric title="Provider Failures" icon={TriangleAlert}>
+            <span className={`numeric block text-metric font-semibold ${metrics?.failedCount ? "text-warning" : ""}`}>{metrics?.failedCount ?? "—"}</span>
+            {metrics && <span className="numeric block text-label text-muted-foreground">out of {metrics.attempted} attempts</span>}
+          </Metric>
+          <Metric title="JSON-LD Status" icon={Braces}>
+            <span className="block text-section font-semibold">{jsonLdStatus}</span>
+            {facts && <span className="block text-label text-muted-foreground">Existing markup {facts.existingJsonLd.length ? "present" : "missing"}</span>}
+          </Metric>
+          <Metric title="AI Crawlers" icon={Bot}>
+            {crawlers.length ? <ul className="space-y-1">
+              {crawlers.map(([bot, access]) => (
+                <li key={bot} className="flex flex-wrap justify-between gap-x-2 text-label">
+                  <span>{bot}</span>
+                  <span className={access === "disallowed" ? "text-warning" : "text-muted-foreground"}>{access}</span>
+                </li>
+              ))}
+            </ul> : "—"}
+          </Metric>
+        </dl>
+      </section>
 
-        <section id="samples" aria-labelledby="samples-title" className="scroll-mt-5 space-y-3">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <h2 id="samples-title" className="text-2xl font-semibold tracking-tight">Prompt sample matrix</h2>
-            <p className="text-xs text-muted-foreground">{scan ? `${scan.mentions.length} French prompts · Saved replay · UTC` : "French prompts"}</p>
-          </div>
-          <SamplesTable headingsId="samples-title" samples={scan?.mentions ?? []} empty={loading ? "Loading prompt samples…" : "No completed scan samples."} />
-        </section>
+      <section className="workspace" aria-labelledby="samples-title">
+        <div className="workspace-heading">
+          <h2 id="samples-title" className="text-section font-semibold tracking-tight">Prompt matrix</h2>
+          <p className="text-label text-muted-foreground">Saved provider replay / UTC</p>
+        </div>
+        <PromptMatrix key={scan?.id ?? "empty"} scan={scan} fixedPrompts={fixture?.fixedPromptsFr}
+          empty={loading ? "Loading recent scan results…" : "Run a scan to load the five French prompt samples."} />
+      </section>
 
-        <section id="json-ld" aria-labelledby="json-ld-title" className="scroll-mt-5 space-y-3">
-          <h2 id="json-ld-title" className="text-2xl font-semibold tracking-tight">JSON-LD review</h2>
-          {facts ? <JsonLdReview key={scan.id} facts={facts} patch={patch} /> : (
-            <p className="rounded-md border bg-card p-5 text-sm text-muted-foreground">
-              {loading ? "Loading site audit…" : "A completed scan is needed to review JSON-LD."}
-            </p>
-          )}
-        </section>
-      </main>
-    </div>
+      <section aria-labelledby="json-ld-title">
+        <h2 id="json-ld-title" className="mb-3 text-section font-semibold tracking-tight">JSON-LD review</h2>
+        {facts ? <JsonLdReview key={scan?.id ?? "fixture"} facts={facts} patch={patch} /> : (
+          <p className="workspace p-5 text-small text-muted-foreground">
+            {loading ? "Loading site audit…" : "Run a scan to review visible page facts and the JSON-LD proposal."}
+          </p>
+        )}
+      </section>
+    </main>
   )
 }
 
 function Metric({ title, icon: Icon, children }: {
   title: string
   icon: typeof Crosshair
-  children: React.ReactNode
+  children: ReactNode
 }) {
   return (
-    <Card className="gap-2 rounded-md border ring-0 [--card-spacing:1rem]">
-      <CardHeader className="flex items-center justify-between gap-2">
-        <CardTitle className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{title}</CardTitle>
-        <Icon className="size-4 text-primary" aria-hidden="true" />
-      </CardHeader>
-      <CardContent className="space-y-1">{children}</CardContent>
-    </Card>
-  )
-}
-
-function SamplesTable({ samples, headingsId, empty }: { samples: ScanSample[]; headingsId: string; empty: string }) {
-  const ordered = [...samples].sort((a, b) =>
-    scanInput.promptsFr.indexOf(a.promptFr) - scanInput.promptsFr.indexOf(b.promptFr),
-  )
-
-  return (
-    <div className="overflow-hidden rounded-md border bg-card">
-      <Table aria-labelledby={headingsId} className="min-w-[820px] whitespace-normal">
-        <TableHeader className="bg-muted">
-          <TableRow>
-            {["Prompt FR", "Engine / Model", "Sampled date", "Result", "Cited URLs"].map((title) => (
-              <TableHead key={title} scope="col" className="px-4 text-xs text-muted-foreground">{title}</TableHead>
-            ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {ordered.length === 0 && (
-            <TableRow><TableCell colSpan={5} className="p-4 text-muted-foreground">{empty}</TableCell></TableRow>
-          )}
-          {ordered.map((sample) => (
-            <TableRow key={sample.id} className="[&_td]:px-4 [&_td]:py-3">
-              <TableCell lang="fr" className="w-[34%] font-medium whitespace-normal">{sample.promptFr}</TableCell>
-              <TableCell>
-                <span className="font-medium capitalize">{sample.engine}</span>
-                <span className="block font-mono text-xs text-muted-foreground">{sample.model}</span>
-                {sample.groundedSearch && <Badge variant="outline" className="mt-1 rounded-sm">Grounded</Badge>}
-              </TableCell>
-              <TableCell>
-                <time dateTime={sample.sampledAt} className="tabular-nums">
-                  {sampleDate.format(new Date(sample.sampledAt))}
-                  <span className="block text-xs text-muted-foreground">{sampleTime.format(new Date(sample.sampledAt))}</span>
-                </time>
-              </TableCell>
-              <TableCell>
-                {sample.status !== "ok" ? <Badge variant="destructive" className="rounded-sm">Provider Error</Badge>
-                  : sample.brandMentioned ? <Badge className="rounded-sm"><Check /> Hit</Badge>
-                  : <Badge variant="outline" className="rounded-sm">No mention</Badge>}
-              </TableCell>
-              <TableCell className="w-[25%] whitespace-normal">
-                {sample.citedUrls.length ? (
-                  <ul className="space-y-0.5 text-xs">
-                    {sample.citedUrls.map((url, index) => <li key={`${url}-${index}`}><Citation url={url} /></li>)}
-                  </ul>
-                ) : <span className="text-muted-foreground">—</span>}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+    <div className="min-w-0 space-y-2 px-5 py-4">
+      <dt className="flex items-center gap-2 text-small text-muted-foreground">
+        <Icon className="size-4 text-precision" aria-hidden="true" /> {title}
+      </dt>
+      <dd>{children}</dd>
     </div>
   )
 }
 
+const sampleFilters = [
+  { id: "all", label: "All prompts" },
+  { id: "hits", label: "Brand mentions" },
+  { id: "misses", label: "No mention" },
+  { id: "failed", label: "Provider failures" },
+] as const
+
+function PromptMatrix({ scan, fixedPrompts, empty }: { scan?: GeoScan; fixedPrompts?: string[]; empty: string }) {
+  const [filter, setFilter] = useState<(typeof sampleFilters)[number]["id"]>("all")
+  if (!scan) return <p className="px-5 py-8 text-small text-muted-foreground" role="status">{empty}</p>
+
+  const { metrics, mentions } = scan
+  const counts = [metrics.attempted, metrics.brandHits, metrics.successful - metrics.brandHits, metrics.failedCount]
+  const selected = mentions.filter((sample) => {
+    if (filter === "all") return true
+    if (sample.status !== "ok") return filter === "failed"
+    return sample.brandMentioned ? filter === "hits" : filter === "misses"
+  })
+  const ordered = fixedPrompts ? [...selected].sort((a, b) => fixedPrompts.indexOf(a.promptFr) - fixedPrompts.indexOf(b.promptFr)) : selected
+
+  return (
+    <>
+      <div className="space-y-3 border-b px-5 py-4">
+        <div className="flex flex-wrap justify-between gap-2 text-small">
+          <p>Brand mentions across successful samples</p>
+          <span className="numeric text-muted-foreground">{metrics.brandHits} / {metrics.successful}</span>
+        </div>
+        {metrics.successful > 0 ? (
+          <button type="button" className="meter-control" aria-label="Filter to brand mentions"
+            title="Filter to brand mentions" aria-pressed={filter === "hits"} aria-controls="prompt-matrix-table"
+            onClick={() => setFilter(filter === "hits" ? "all" : "hits")}>
+            <progress className="meter" aria-hidden="true" max={metrics.successful} value={metrics.brandHits} />
+          </button>
+        ) : <p className="text-label text-muted-foreground">No successful samples</p>}
+        <fieldset className="flex flex-wrap gap-2">
+          <legend className="sr-only">Filter the prompt matrix</legend>
+          {sampleFilters.map(({ id, label }, index) => (
+            <button key={id} type="button" aria-pressed={filter === id} aria-controls="prompt-matrix-table" onClick={() => setFilter(id)}
+              className={`status-label ${filter === id ? "border-precision" : "text-muted-foreground hover:text-foreground"}`}>
+              {label} <span className="numeric">{counts[index]}</span>
+            </button>
+          ))}
+        </fieldset>
+      </div>
+      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Prompt sample table">
+        <table id="prompt-matrix-table" className="data-table min-w-[770px]">
+          <caption className="sr-only">French prompts and provider replay results</caption>
+          <thead><tr>
+            {["French prompt", "Provider / model", "Replay record (UTC)", "Result", "Cited URLs"].map((heading) => <th key={heading} scope="col">{heading}</th>)}
+          </tr></thead>
+          <tbody>
+            {!ordered.length && <tr><td colSpan={5} className="text-muted-foreground">No samples match this filter.</td></tr>}
+            {ordered.map((sample) => (
+              <tr key={sample.id}>
+                <th scope="row" lang="fr" className="w-[33%] font-medium">{sample.promptFr}</th>
+                <td>
+                  <span className="capitalize">{sample.engine}</span>
+                  <span className="numeric block text-label text-muted-foreground">{sample.model}</span>
+                  {sample.groundedSearch && <span className="text-label text-muted-foreground">Grounded search</span>}
+                </td>
+                <td>
+                  <time className="numeric whitespace-nowrap" dateTime={sample.sampledAt}>
+                    {sampleDate.format(new Date(sample.sampledAt))}
+                    <span className="block text-label text-muted-foreground">{sampleTime.format(new Date(sample.sampledAt))}</span>
+                  </time>
+                </td>
+                <td>
+                  {sample.status !== "ok" ? <span className="status-label text-danger">Provider error</span>
+                    : sample.brandMentioned ? <span className="status-label text-success"><Check className="size-3" aria-hidden="true" /> Mentioned</span>
+                      : <span className="status-label text-muted-foreground">No mention</span>}
+                </td>
+                <td className="w-[24%]">
+                  {sample.citedUrls.length ? <ul className="space-y-1 text-label">
+                    {sample.citedUrls.map((url, index) => <li key={`${url}-${index}`}><Citation url={url} /></li>)}
+                  </ul> : <span className="text-muted-foreground">—</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  )
+}
+
+function formatProposal(proposal?: string) {
+  if (!proposal) return
+  try {
+    return JSON.stringify(JSON.parse(proposal), null, 2)
+  } catch {
+    return proposal
+  }
+}
+
+const jsonPunctuation = new Set(["", "{", "}", "[", "]"])
+
+function normalizeLine(line: string) {
+  return line.trim().replace(/,$/, "")
+}
+
 function JsonLdReview({ facts, patch }: { facts: VisiblePageFacts; patch?: JsonLdPatch }) {
   const [copyStatus, setCopyStatus] = useState("")
-  const proposed = patch?.proposedJsonLd
+  const proposal = patch?.proposedJsonLd
+  const proposed = formatProposal(proposal)
   const existing = facts.existingJsonLd.map((block) => JSON.stringify(block, null, 2)).join("\n\n")
 
   async function copyJsonLd() {
-    if (!proposed) return
+    if (!proposal) return
     try {
-      await navigator.clipboard.writeText(proposed)
+      await navigator.clipboard.writeText(proposal)
       setCopyStatus("JSON-LD copied.")
     } catch {
       setCopyStatus("Clipboard unavailable. Select the proposal to copy it.")
@@ -445,74 +486,74 @@ function JsonLdReview({ facts, patch }: { facts: VisiblePageFacts; patch?: JsonL
   }
 
   return (
-    <div className="overflow-hidden rounded-md border bg-card">
-      <div className="space-y-3 border-b p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">Visible page facts</h3>
-          <p className="text-xs text-muted-foreground"><Citation url={facts.url} /></p>
-        </div>
-        <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-[2fr_1fr_2fr]">
-          {[
-            { label: "Page title", value: facts.title },
-            { label: "H1", value: facts.h1 },
-            { label: "Meta description", value: facts.metaDescription },
-          ].map(({ label, value }) => (
+    <div className="workspace grid grid-cols-1 divide-y lg:grid-cols-[minmax(0,1fr)_minmax(0,2.25fr)] lg:divide-x lg:divide-y-0">
+      <section aria-labelledby="facts-title" className="min-w-0 space-y-4 p-5">
+        <h3 id="facts-title" className="text-body font-semibold">Visible page facts</h3>
+        <div className="text-small"><Citation url={facts.url} /></div>
+        <dl className="space-y-3 text-small">
+          {[["Page title", facts.title], ["H1", facts.h1], ["Meta description", facts.metaDescription]].map(([label, value]) => (
             <div key={label}>
-              <dt className="text-xs text-muted-foreground">{label}</dt>
-              <dd lang="fr" className="mt-1">{value || "—"}</dd>
+              <dt className="text-label text-muted-foreground">{label}</dt>
+              <dd lang="fr" className="mt-0.5 wrap-anywhere">{value || "—"}</dd>
             </div>
           ))}
         </dl>
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4 sm:px-5">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-semibold">LangGraph proposal</h3>
-          {patch && <Badge variant={patch.validation.valid ? "outline" : "destructive"} className="rounded-sm">
-            {patch.validation.valid ? "Validated" : "Validation failed"}
-          </Badge>}
+      </section>
+      <section aria-labelledby="diff-title" className="min-w-0">
+        <div className="workspace-heading">
+          <h3 id="diff-title" className="text-body font-semibold">Existing vs Proposed JSON-LD</h3>
+          <button type="button" className="action" onClick={copyJsonLd} disabled={!proposed}>
+            <Copy className="size-4" aria-hidden="true" /> Copy JSON-LD
+          </button>
         </div>
-        <Button variant="outline" onClick={copyJsonLd} disabled={!proposed}><Copy /> Copy JSON-LD</Button>
-        {copyStatus && <p role="status" className="basis-full text-xs text-muted-foreground">{copyStatus}</p>}
-      </div>
-      <div className="grid divide-border md:grid-cols-2 md:divide-x">
-        <CodePane title="Existing JSON-LD" code={existing} placeholder="No JSON-LD found on the page." />
-        <CodePane title="Proposed JSON-LD" code={proposed} placeholder="No proposal available." proposed />
-      </div>
-      {patch && (
-        <div className="space-y-2 border-t p-4 sm:px-5">
-          <h3 className="text-sm font-semibold">Evidence matched</h3>
-          <div className="flex flex-wrap gap-2">
-            {patch.validation.evidenceMatched.length ? patch.validation.evidenceMatched.map((evidence) => (
-              <Badge key={evidence} variant="outline" className="h-auto rounded-sm py-1 whitespace-normal text-primary">
-                <Check /> {evidence}
-              </Badge>
-            )) : <p className="text-xs text-muted-foreground">No matched evidence recorded.</p>}
+        <div className="grid grid-cols-1 gap-4 px-5 py-4 md:grid-cols-2">
+          <CodePane title="Existing JSON-LD" code={existing} other={proposed} marker="−" placeholder="No JSON-LD found on the page." />
+          <CodePane title="Proposed JSON-LD" code={proposed} other={existing} marker="+" placeholder="Run a scan to generate a proposal." />
+        </div>
+        <div className="space-y-2 border-t px-5 py-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="text-small font-semibold">Evidence matched</h4>
+            {patch && <span className={`status-label ${patch.validation.valid ? "text-success" : "text-danger"}`}>
+              {patch.validation.valid ? "Validated" : "Validation failed"}
+            </span>}
           </div>
-          {patch.validation.errors.length > 0 && (
-            <ul className="list-disc space-y-1 pl-4 text-sm text-destructive">
-              {patch.validation.errors.map((error) => <li key={error}>{error}</li>)}
+          {patch?.validation.evidenceMatched.length ? (
+            <ul className="space-y-1.5 text-small">
+              {patch.validation.evidenceMatched.map((item) => <li key={item} className="flex items-baseline gap-2 wrap-anywhere">
+                <Check className="size-3.5 shrink-0 self-center text-success" aria-hidden="true" /> {item}
+              </li>)}
             </ul>
-          )}
+          ) : <p className="text-small text-muted-foreground">No matched evidence recorded.</p>}
+          {!!patch?.validation.errors.length && <ul className="list-disc space-y-1 pl-4 text-small text-danger">
+            {patch.validation.errors.map((error) => <li key={error}>{error}</li>)}
+          </ul>}
+          <p role="status" className={copyStatus ? "text-small text-muted-foreground" : "sr-only"}>{copyStatus}</p>
         </div>
-      )}
+      </section>
     </div>
   )
 }
 
-function CodePane({ title, code, placeholder, proposed }: {
+function CodePane({ title, code, other, marker, placeholder }: {
   title: string
   code?: string
+  other?: string
+  marker: "+" | "−"
   placeholder: string
-  proposed?: boolean
 }) {
+  const sharedLines = new Set(other?.split("\n").map(normalizeLine))
   return (
-    <div className={`min-w-0 bg-muted p-4 sm:p-5 ${proposed ? "border-t md:border-t-0" : ""}`}>
-      <h4 className="flex items-center gap-2 text-xs font-semibold">
-        {proposed && <ArrowDown className="size-3.5 -rotate-90 text-primary" aria-hidden="true" />}
-        {title}
-      </h4>
-      {code ? <pre aria-label={title} tabIndex={0} className="mt-3 max-h-80 overflow-auto rounded-sm border bg-background p-3 font-mono text-xs leading-relaxed"><code>{code}</code></pre>
-        : <p className="mt-3 rounded-sm border border-dashed bg-background p-3 text-xs text-muted-foreground">{placeholder}</p>}
+    <div className="min-w-0 space-y-2">
+      <h4 className="text-label font-medium text-muted-foreground">{title}</h4>
+      {code ? <pre aria-label={title} tabIndex={0} className="diff-code numeric"><code>
+        {code.split("\n").map((line, index) => {
+          const field = normalizeLine(line)
+          const changed = other !== undefined && !jsonPunctuation.has(field) && !sharedLines.has(field)
+          return <span key={index} data-changed={changed} className="diff-line">
+            <span aria-hidden="true" className="mr-2 inline-block w-2 select-none text-precision">{changed ? marker : " "}</span>{line}
+          </span>
+        })}
+      </code></pre> : <p className="text-small text-muted-foreground">{placeholder}</p>}
     </div>
   )
 }
