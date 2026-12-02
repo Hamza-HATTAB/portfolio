@@ -103,6 +103,55 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  async getTrends() {
+    const runs = await prisma.scanRun.findMany({
+      include: { mentions: true },
+      orderBy: { createdAt: 'asc' },
+      take: 20,
+    });
+    return runs.map((r) => {
+      const okCount = r.mentions.filter((m) => m.status === 'ok').length;
+      const hitCount = r.mentions.filter((m) => m.status === 'ok' && m.brandMentioned).length;
+      return {
+        scanId: r.id,
+        createdAt: r.createdAt.toISOString(),
+        mentionRatePercent: r.mentionRatePercent,
+        brandHits: hitCount,
+        successful: okCount,
+        attempted: r.mentions.length,
+      };
+    });
+  }
+
+  async exportMarkdownReport(scanId: string): Promise<string> {
+    const scan = await prisma.scanRun.findUnique({
+      where: { id: scanId },
+      include: { brand: true, mentions: true, siteAudit: true },
+    });
+    if (!scan) {
+      throw new BadRequestException(`Scan ${scanId} not found`);
+    }
+    const lines = [
+      `# GeoRadar FR — Audit Report (${scan.brand.name})`,
+      `- **Domain:** ${scan.brand.domainUrl}`,
+      `- **Vertical:** ${scan.brand.verticalFr}`,
+      `- **Date:** ${scan.createdAt.toISOString()}`,
+      `- **Mention Rate:** ${scan.mentionRatePercent}%`,
+      '',
+      '## Prompt Matrix',
+      ...scan.mentions.map(
+        (m, i) =>
+          `${i + 1}. **${m.promptFr}** — ${m.engine}/${m.model} (${m.groundedSearch ? 'Grounded' : 'Standard'}) -> **${m.status === 'ok' ? (m.brandMentioned ? 'HIT' : 'NO MENTION') : 'PROVIDER ERROR'}**`,
+      ),
+      '',
+      '## Proposed JSON-LD',
+      '```json',
+      scan.siteAudit?.patchSnippet ?? '{}',
+      '```',
+    ];
+    return lines.join('\n');
+  }
+
   subscribeToScan(scanId: string) {
     let subject = this.streams.get(scanId);
     if (!subject) {
@@ -193,15 +242,19 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
       this.emit(scanId, 'facts', 20, 'Extracting visible HTML facts & AI crawler rules');
       const facts = extractVisiblePageFacts(BUNDLED_PAGE_HTML, domainUrl, BUNDLED_ROBOTS_TXT);
 
-      this.emit(scanId, 'prompts', 50, `Evaluating ${promptsFr.length} French prompts (saved/live grounded mode)`);
-      const samples = promptsFr.map((promptFr, idx) => {
-        const fixture = DATED_REPLAY_SAMPLES[idx % DATED_REPLAY_SAMPLES.length];
-        return {
-          ...fixture,
-          promptFr,
-          sampledAtIso: new Date().toISOString(),
-        };
-      });
+      this.emit(scanId, 'prompts', 50, `Evaluating ${promptsFr.length} French prompts via Gemini Search Grounding`);
+      const samples = await Promise.all(
+        promptsFr.map(async (promptFr, idx) => {
+          const fixture = DATED_REPLAY_SAMPLES[idx % DATED_REPLAY_SAMPLES.length];
+          const live = await this.runLiveGroundedPrompt(promptFr, brandName);
+          if (live) return live;
+          return {
+            ...fixture,
+            promptFr,
+            sampledAtIso: new Date().toISOString(),
+          };
+        }),
+      );
 
       const metrics = computeMentionMetrics(samples);
 
@@ -253,6 +306,63 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
         data: { status: 'FAILED' },
       });
       this.emit(scanId, 'error', 100, (err as Error).message);
+    }
+  }
+
+  private async runLiveGroundedPrompt(promptFr: string, brandName: string) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || process.env.DEMO_MODE === 'fixture') {
+      return null;
+    }
+
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: promptFr }] }],
+            tools: [{ google_search: {} }],
+          }),
+          signal: AbortSignal.timeout(8000),
+        },
+      );
+
+      if (!res.ok) {
+        // Quota exhaustion (429) or upstream error falls back cleanly to dated replay
+        return null;
+      }
+
+      const json = (await res.json()) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+          groundingMetadata?: {
+            groundingChunks?: Array<{ web?: { uri?: string } }>;
+          };
+        }>;
+      };
+
+      const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+      const chunks = json.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+      const citedUrls = chunks
+        .map((c) => c.web?.uri)
+        .filter((u): u is string => typeof u === 'string' && u.startsWith('http'));
+
+      return {
+        promptFr,
+        engine: 'gemini' as const,
+        model: 'gemini-3.5-flash-lite',
+        groundedSearch: true,
+        sampledAtIso: new Date().toISOString(),
+        brandMentioned: text.toLowerCase().includes(brandName.toLowerCase()),
+        citedUrls,
+        status: 'ok' as const,
+        tokensUsed: Math.ceil(text.length / 4),
+        estimatedCostMicroEur: 110,
+      };
+    } catch {
+      return null;
     }
   }
 

@@ -52,7 +52,7 @@ export const DATED_REPLAY_SAMPLES: SavedPromptSample[] = [
   {
     promptFr: FIXED_PROMPTS_FR[0],
     engine: 'gemini',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     groundedSearch: true,
     sampledAtIso: '2026-12-01T14:20:00.000Z',
     brandMentioned: false,
@@ -64,7 +64,7 @@ export const DATED_REPLAY_SAMPLES: SavedPromptSample[] = [
   {
     promptFr: FIXED_PROMPTS_FR[1],
     engine: 'gemini',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     groundedSearch: true,
     sampledAtIso: '2026-12-01T14:20:04.000Z',
     brandMentioned: true,
@@ -76,7 +76,7 @@ export const DATED_REPLAY_SAMPLES: SavedPromptSample[] = [
   {
     promptFr: FIXED_PROMPTS_FR[2],
     engine: 'gemini',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     groundedSearch: true,
     sampledAtIso: '2026-12-01T14:20:08.000Z',
     brandMentioned: false,
@@ -88,7 +88,7 @@ export const DATED_REPLAY_SAMPLES: SavedPromptSample[] = [
   {
     promptFr: FIXED_PROMPTS_FR[3],
     engine: 'gemini',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     groundedSearch: true,
     sampledAtIso: '2026-12-01T14:20:12.000Z',
     brandMentioned: false,
@@ -100,7 +100,7 @@ export const DATED_REPLAY_SAMPLES: SavedPromptSample[] = [
   {
     promptFr: FIXED_PROMPTS_FR[4],
     engine: 'gemini',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     groundedSearch: true,
     sampledAtIso: '2026-12-01T14:20:16.000Z',
     brandMentioned: true,

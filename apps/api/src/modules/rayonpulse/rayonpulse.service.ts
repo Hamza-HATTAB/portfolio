@@ -4,6 +4,7 @@ import {
   ObservedShelfTag,
   ShelfAuditConfirmInput,
   ShelfAuditExtractionSchema,
+  UpsertCatalogSkuInput,
   VisionImageUploadInput,
   compareShelfBayDeterministically,
 } from '@portfolio/contracts';
@@ -124,6 +125,48 @@ export class RayonPulseService implements OnModuleInit {
 
   async getCatalog() {
     return prisma.catalogSku.findMany({ orderBy: { productName: 'asc' } });
+  }
+
+  async upsertCatalogSku(input: UpsertCatalogSkuInput) {
+    return prisma.catalogSku.upsert({
+      where: { ean13: input.ean13 },
+      update: {
+        productName: input.productName,
+        expectedPriceCents: input.expectedPriceCents,
+        promoPriceCents: input.promoPriceCents,
+        minFacings: input.minFacings,
+      },
+      create: {
+        ean13: input.ean13,
+        productName: input.productName,
+        expectedPriceCents: input.expectedPriceCents,
+        promoPriceCents: input.promoPriceCents,
+        minFacings: input.minFacings,
+      },
+    });
+  }
+
+  async exportAuditCsv(auditId: string): Promise<string> {
+    const audit = await prisma.shelfAudit.findUnique({
+      where: { id: auditId },
+      include: { tasks: true },
+    });
+    if (!audit) {
+      throw new NotFoundException(`Audit ${auditId} not found`);
+    }
+    const header = 'bayCode,ean13,detectedLabel,issueType,shelfPriceCents,expectedPriceCents,confirmed';
+    const rows = audit.tasks.map((t) =>
+      [
+        audit.bayCode,
+        t.ean13 ?? '',
+        `"${t.detectedLabel.replace(/"/g, '""')}"`,
+        t.issueType,
+        t.shelfPriceCents ?? '',
+        t.expectedPriceCents ?? '',
+        t.confirmed,
+      ].join(','),
+    );
+    return [header, ...rows].join('\n');
   }
 
   getFixtures() {

@@ -25,7 +25,7 @@ export async function extractStructuredVision<T>(params: {
     const clean = params.imageBase64.replace(/^data:[^;]+;base64,/, '');
     const model = new ChatGoogleGenerativeAI({
       apiKey,
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       temperature: 0,
     });
 

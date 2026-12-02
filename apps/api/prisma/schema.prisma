@@ -111,6 +111,15 @@ model AllergenScan {
   createdAt           DateTime @default(now())
 }
 
+model MenuDish {
+  id                  String   @id @default(uuid())
+  dishName            String
+  categoryFr          String
+  linkedScanIds       String[]
+  aggregatedAllergens String[]
+  createdAt           DateTime @default(now())
+}
+
 // ============================================================================
 // 4. RayonPulse AI
 // ============================================================================

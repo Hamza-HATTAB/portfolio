@@ -125,6 +125,22 @@ export const VisionImageUploadSchema = z.object({
 });
 export type VisionImageUploadInput = z.infer<typeof VisionImageUploadSchema>;
 
+export const UpsertCatalogSkuSchema = z.object({
+  ean13: z.string().regex(/^\d{13}$/),
+  productName: z.string().min(2).max(120),
+  expectedPriceCents: z.number().int().positive(),
+  promoPriceCents: z.number().int().positive().nullable().default(null),
+  minFacings: z.number().int().min(1).max(50).default(2),
+});
+export type UpsertCatalogSkuInput = z.infer<typeof UpsertCatalogSkuSchema>;
+
+export const CreateMenuDishSchema = z.object({
+  dishName: z.string().min(2).max(100),
+  categoryFr: z.string().min(2).max(60),
+  linkedScanIds: z.array(z.string().uuid()).min(1).max(20),
+});
+export type CreateMenuDishInput = z.infer<typeof CreateMenuDishSchema>;
+
 export * from './georadar';
 export * from './rayonpulse';
 export * from './allergens';

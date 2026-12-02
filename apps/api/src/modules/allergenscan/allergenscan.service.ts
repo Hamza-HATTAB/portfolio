@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   AllergenConfirmInput,
   AllergenExtractionSchema,
+  CreateMenuDishInput,
   VisionImageUploadInput,
   matchEuAllergensFr,
 } from '@portfolio/contracts';
@@ -168,5 +169,44 @@ export class AllergenScanService {
         reviewerInitials: body.reviewerInitials,
       },
     });
+  }
+
+  async listDishes() {
+    return prisma.menuDish.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 25,
+    });
+  }
+
+  async createMenuDish(input: CreateMenuDishInput) {
+    const scans = await prisma.allergenScan.findMany({
+      where: { id: { in: input.linkedScanIds } },
+    });
+    const aggregatedAllergens = Array.from(
+      new Set(scans.flatMap((s) => s.matchedAllergens)),
+    ).sort();
+
+    return prisma.menuDish.create({
+      data: {
+        dishName: input.dishName,
+        categoryFr: input.categoryFr,
+        linkedScanIds: input.linkedScanIds,
+        aggregatedAllergens,
+      },
+    });
+  }
+
+  async exportMenuMatrixCsv(): Promise<string> {
+    const dishes = await prisma.menuDish.findMany({ orderBy: { dishName: 'asc' } });
+    const header = 'dishName,categoryFr,aggregatedAllergens,linkedIngredientsCount';
+    const rows = dishes.map((d) =>
+      [
+        `"${d.dishName.replace(/"/g, '""')}"`,
+        `"${d.categoryFr.replace(/"/g, '""')}"`,
+        `"${d.aggregatedAllergens.join(' | ')}"`,
+        d.linkedScanIds.length,
+      ].join(','),
+    );
+    return [header, ...rows].join('\n');
   }
 }

@@ -57,7 +57,7 @@ async function proposeJsonLdNode(state: typeof GeoJsonLdState.State) {
   try {
     const model = new ChatGoogleGenerativeAI({
       apiKey,
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       temperature: 0,
     });
     const priorErrors = state.validation.errors.join('; ');
