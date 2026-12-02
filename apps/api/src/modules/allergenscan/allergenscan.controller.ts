@@ -1,5 +1,10 @@
 import { Body, Controller, Get, Param, Post } from '@nestjs/common';
-import { AllergenConfirmInput, AllergenConfirmSchema } from '@portfolio/contracts';
+import {
+  AllergenConfirmInput,
+  AllergenConfirmSchema,
+  VisionImageUploadInput,
+  VisionImageUploadSchema,
+} from '@portfolio/contracts';
 import { AllergenScanService, SYNTHETIC_LABEL_FIXTURES } from './allergenscan.service';
 
 @Controller('allergenscan')
@@ -19,6 +24,11 @@ export class AllergenScanController {
   @Post('scans/fixture/:fixtureId')
   runFixture(@Param('fixtureId') fixtureId: keyof typeof SYNTHETIC_LABEL_FIXTURES) {
     return this.allergenScanService.runFixtureScan(fixtureId);
+  }
+
+  @Post('scans/upload')
+  uploadLabelPhoto(@Body({ schema: VisionImageUploadSchema }) body: VisionImageUploadInput) {
+    return this.allergenScanService.runUploadedLabelScan(body);
   }
 
   @Post('scans/:id/confirm')

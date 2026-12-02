@@ -1,0 +1,50 @@
+import { createHash } from 'node:crypto';
+import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
+import { HumanMessage } from '@langchain/core/messages';
+import { z } from 'zod';
+
+export function computeBase64Sha256(base64Payload: string): string {
+  const clean = base64Payload.replace(/^data:[^;]+;base64,/, '');
+  const buf = Buffer.from(clean, 'base64');
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+export async function extractStructuredVision<T>(params: {
+  imageBase64: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  prompt: string;
+  schema: z.ZodSchema<T>;
+  fallback: () => T;
+}): Promise<{ data: T; source: 'gemini_vision' | 'fixture_fallback' }> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || process.env.DEMO_MODE === 'fixture') {
+    return { data: params.fallback(), source: 'fixture_fallback' };
+  }
+
+  try {
+    const clean = params.imageBase64.replace(/^data:[^;]+;base64,/, '');
+    const model = new ChatGoogleGenerativeAI({
+      apiKey,
+      model: 'gemini-2.5-flash',
+      temperature: 0,
+    });
+
+    const msg = new HumanMessage({
+      content: [
+        { type: 'text', text: params.prompt },
+        {
+          type: 'image_url',
+          image_url: { url: `data:${params.mimeType};base64,${clean}` },
+        },
+      ],
+    });
+
+    const res = await model.invoke([msg]);
+    const rawText = typeof res.content === 'string' ? res.content : JSON.stringify(res.content);
+    const jsonText = rawText.replace(/^```json\s*|\s*```$/g, '').trim();
+    const parsed = params.schema.parse(JSON.parse(jsonText));
+    return { data: parsed, source: 'gemini_vision' };
+  } catch {
+    return { data: params.fallback(), source: 'fixture_fallback' };
+  }
+}

@@ -1,5 +1,10 @@
 import { Body, Controller, Get, Param, Post } from '@nestjs/common';
-import { ShelfAuditConfirmInput, ShelfAuditConfirmSchema } from '@portfolio/contracts';
+import {
+  ShelfAuditConfirmInput,
+  ShelfAuditConfirmSchema,
+  VisionImageUploadInput,
+  VisionImageUploadSchema,
+} from '@portfolio/contracts';
 import { RayonPulseService } from './rayonpulse.service';
 
 @Controller('rayonpulse')
@@ -24,6 +29,11 @@ export class RayonPulseController {
   @Post('audits/fixture/:fixtureId')
   runFixture(@Param('fixtureId') fixtureId: 'bay-price-error' | 'bay-clean') {
     return this.rayonPulseService.runFixtureAudit(fixtureId);
+  }
+
+  @Post('audits/upload')
+  uploadBayPhoto(@Body({ schema: VisionImageUploadSchema }) body: VisionImageUploadInput) {
+    return this.rayonPulseService.runUploadedBayAudit(body);
   }
 
   @Post('audits/:id/confirm')

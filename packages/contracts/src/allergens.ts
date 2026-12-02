@@ -1,4 +1,4 @@
-import { EuAllergen } from './index';
+import type { EuAllergen } from './index';
 
 const EU_ALLERGEN_TERMS_FR: Record<EuAllergen, string[]> = {
   GLUTEN: ['ble', 'froment', 'orge', 'seigle', 'avoine', 'epeautre', 'kamut', 'gluten'],

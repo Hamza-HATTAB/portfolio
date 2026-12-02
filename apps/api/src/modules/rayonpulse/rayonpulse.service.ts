@@ -3,8 +3,11 @@ import {
   CatalogSkuRecord,
   ObservedShelfTag,
   ShelfAuditConfirmInput,
+  ShelfAuditExtractionSchema,
+  VisionImageUploadInput,
   compareShelfBayDeterministically,
 } from '@portfolio/contracts';
+import { computeBase64Sha256, extractStructuredVision } from '../../lib/vision';
 import { prisma } from '../../lib/prisma';
 
 const SEEDED_SKUS: Array<Omit<CatalogSkuRecord, 'id'>> = [
@@ -186,6 +189,80 @@ export class RayonPulseService implements OnModuleInit {
       audit,
       findings: diff.findings,
       errorCount: diff.errorCount,
+    };
+  }
+
+  async runUploadedBayAudit(input: VisionImageUploadInput) {
+    // Fingerprint in memory and discard raw image bytes immediately
+    const imageSha256 = computeBase64Sha256(input.imageBase64);
+    const bayCode = input.bayCode ?? 'RAYON-A04';
+
+    const extracted = await extractStructuredVision({
+      imageBase64: input.imageBase64,
+      mimeType: input.mimeType,
+      prompt:
+        'Extract up to 8 visible shelf items as JSON matching { bayCode, items: [{ detectedLabel, ean13, shelfPriceCents, observationStatus }] }.',
+      schema: ShelfAuditExtractionSchema,
+      fallback: () => ({
+        bayCode,
+        items: SYNTHETIC_BAY_FIXTURES['bay-price-error'].observed.map((o) => ({
+          detectedLabel: o.detectedLabel,
+          ean13: o.ean13,
+          shelfPriceCents: o.shelfPriceCents,
+          observationStatus: o.observationStatus,
+        })),
+      }),
+    });
+
+    const dbSkus = await prisma.catalogSku.findMany();
+    const catalog: CatalogSkuRecord[] = dbSkus.map((s) => {
+      const meta = SEEDED_SKUS.find((seed) => seed.ean13 === s.ean13);
+      return {
+        id: s.id,
+        ean13: s.ean13,
+        productName: s.productName,
+        packSizeLabel: meta?.packSizeLabel ?? '',
+        expectedPriceCents: s.expectedPriceCents,
+        promoPriceCents: s.promoPriceCents,
+        promoCondition: meta?.promoCondition ?? null,
+        minFacings: s.minFacings,
+      };
+    });
+
+    const observed: ObservedShelfTag[] = extracted.data.items.map((item) => ({
+      detectedLabel: item.detectedLabel,
+      packSizeLabel: null,
+      ean13: item.ean13,
+      shelfPriceCents: item.shelfPriceCents,
+      promoTagPresent: false,
+      observationStatus: item.observationStatus,
+    }));
+
+    const diff = compareShelfBayDeterministically(observed, catalog);
+    const audit = await prisma.shelfAudit.create({
+      data: {
+        bayCode: extracted.data.bayCode || bayCode,
+        imageSha256,
+        reviewStatus: diff.reviewStatus,
+        tasks: {
+          create: diff.findings.map((f) => ({
+            ean13: f.ean13,
+            detectedLabel: f.detectedLabel,
+            issueType: f.issueType,
+            shelfPriceCents: f.shelfPriceCents,
+            expectedPriceCents: f.expectedPriceCents,
+            confirmed: !f.requiresReview,
+          })),
+        },
+      },
+      include: { tasks: true },
+    });
+
+    return {
+      audit,
+      findings: diff.findings,
+      errorCount: diff.errorCount,
+      extractionSource: extracted.source,
     };
   }
 

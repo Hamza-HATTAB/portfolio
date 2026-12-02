@@ -118,6 +118,13 @@ export const ShelfAuditConfirmSchema = z.object({
 });
 export type ShelfAuditConfirmInput = z.infer<typeof ShelfAuditConfirmSchema>;
 
+export const VisionImageUploadSchema = z.object({
+  imageBase64: z.string().min(32).max(5_500_000),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+  bayCode: z.string().min(1).max(40).optional(),
+});
+export type VisionImageUploadInput = z.infer<typeof VisionImageUploadSchema>;
+
 export * from './georadar';
 export * from './rayonpulse';
 export * from './allergens';

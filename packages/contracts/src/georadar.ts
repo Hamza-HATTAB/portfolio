@@ -27,7 +27,7 @@ export function extractVisiblePageFacts(
 ): VisiblePageFacts {
   const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   const metaMatch = html.match(
-    /<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["'][^>]*>/i,
+    /<meta[^>]+name=["']description["'][^>]+content=(?:"([^"]*)"|'([^']*)')[^>]*>/i,
   );
   const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
 
@@ -66,7 +66,7 @@ export function extractVisiblePageFacts(
   return {
     url: pageUrl,
     title: titleMatch ? stripTags(titleMatch[1]) : '',
-    metaDescription: metaMatch ? metaMatch[1].trim() : '',
+    metaDescription: metaMatch ? (metaMatch[1] ?? metaMatch[2] ?? '').trim() : '',
     h1: h1Match ? stripTags(h1Match[1]) : '',
     existingJsonLd,
     aiBotsStatus,

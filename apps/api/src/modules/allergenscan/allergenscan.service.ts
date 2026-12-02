@@ -1,5 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { AllergenConfirmInput, matchEuAllergensFr } from '@portfolio/contracts';
+import {
+  AllergenConfirmInput,
+  AllergenExtractionSchema,
+  VisionImageUploadInput,
+  matchEuAllergensFr,
+} from '@portfolio/contracts';
+import { computeBase64Sha256, extractStructuredVision } from '../../lib/vision';
 import { prisma } from '../../lib/prisma';
 
 export const SYNTHETIC_LABEL_FIXTURES = {
@@ -91,6 +97,58 @@ export class AllergenScanService {
       scan,
       ingredientMatches: matched.ingredientMatches,
       precautionaryMatches: matched.precautionaryMatches,
+    };
+  }
+
+  async runUploadedLabelScan(input: VisionImageUploadInput) {
+    const imageSha256 = computeBase64Sha256(input.imageBase64);
+    const fallbackFixture = SYNTHETIC_LABEL_FIXTURES['brioche-beurre'];
+
+    const extracted = await extractStructuredVision({
+      imageBase64: input.imageBase64,
+      mimeType: input.mimeType,
+      prompt:
+        'Extract French food label fields as JSON: { productName, ingredientsTextFr, precautionaryTextFr, dateType ("DLC"|"DDM"|"UNKNOWN"), expiryIsoDate ("YYYY-MM-DD"|null) }.',
+      schema: AllergenExtractionSchema,
+      fallback: () => ({
+        productName: fallbackFixture.productName,
+        ingredientsTextFr: fallbackFixture.ingredientsTextFr,
+        precautionaryTextFr: fallbackFixture.precautionaryTextFr,
+        dateType: fallbackFixture.dateType,
+        expiryIsoDate: fallbackFixture.expiryIsoDate,
+      }),
+    });
+
+    const matched = matchEuAllergensFr(
+      extracted.data.ingredientsTextFr,
+      extracted.data.precautionaryTextFr,
+    );
+
+    const uniqueAllergens = Array.from(
+      new Set([
+        ...matched.ingredientMatches.map((m) => m.allergen),
+        ...matched.precautionaryMatches.map((m) => m.allergen),
+      ]),
+    );
+
+    const scan = await prisma.allergenScan.create({
+      data: {
+        productName: extracted.data.productName,
+        imageSha256,
+        ingredientsTextFr: extracted.data.ingredientsTextFr,
+        precautionaryTextFr: extracted.data.precautionaryTextFr,
+        matchedAllergens: uniqueAllergens,
+        dateType: extracted.data.dateType,
+        expiryIsoDate: extracted.data.expiryIsoDate,
+        reviewStatus: matched.reviewStatus,
+      },
+    });
+
+    return {
+      scan,
+      ingredientMatches: matched.ingredientMatches,
+      precautionaryMatches: matched.precautionaryMatches,
+      extractionSource: extracted.source,
     };
   }
 
