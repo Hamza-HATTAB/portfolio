@@ -85,12 +85,37 @@ export default function RayonPulseScreen() {
     const picked = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       quality: 0.7,
+      base64: true,
     });
     if (picked.canceled || !picked.assets[0]) return;
-    const sha = await computeFileSha256(picked.assets[0].uri);
+    const asset = picked.assets[0];
+    const sha = await computeFileSha256(asset.uri);
     await setSecureItem('rayonpulse_last_hash', sha);
     setLastHash(sha);
-    await runFixture('bay-price-error');
+    if (!asset.base64) {
+      await runFixture('bay-price-error');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`${API_URL}/rayonpulse/audits/upload`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bayCode: 'RAYON-A04',
+          imageBase64: asset.base64,
+          mimeType: asset.mimeType === 'image/png' ? 'image/png' : 'image/jpeg',
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { audit: ShelfAudit };
+      setAudit(data.audit);
+    } catch (e) {
+      setError(`Upload failed (${(e as Error).message})`);
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function confirmAudit() {
