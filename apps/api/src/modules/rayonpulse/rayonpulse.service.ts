@@ -1,0 +1,218 @@
+import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import {
+  CatalogSkuRecord,
+  ObservedShelfTag,
+  ShelfAuditConfirmInput,
+  compareShelfBayDeterministically,
+} from '@portfolio/contracts';
+import { prisma } from '../../lib/prisma';
+
+const SEEDED_SKUS: Array<Omit<CatalogSkuRecord, 'id'>> = [
+  {
+    ean13: '3228857000123',
+    productName: 'Huile d’Olive Vierge Extra Bio 75cl',
+    packSizeLabel: '75cl',
+    expectedPriceCents: 890,
+    promoPriceCents: 750,
+    promoCondition: 'Carte Fidélité -15%',
+    minFacings: 3,
+  },
+  {
+    ean13: '3017620422003',
+    productName: 'Pâte à Tartiner Noisette 400g',
+    packSizeLabel: '400g',
+    expectedPriceCents: 349,
+    promoPriceCents: null,
+    promoCondition: null,
+    minFacings: 4,
+  },
+  {
+    ean13: '3560070123456',
+    productName: 'Café Moulu Arabica Pur 250g',
+    packSizeLabel: '250g',
+    expectedPriceCents: 420,
+    promoPriceCents: null,
+    promoCondition: null,
+    minFacings: 2,
+  },
+];
+
+export const SYNTHETIC_BAY_FIXTURES: Record<
+  'bay-price-error' | 'bay-clean',
+  {
+    bayCode: string;
+    label: string;
+    imageSha256: string;
+    observed: ObservedShelfTag[];
+  }
+> = {
+  'bay-price-error': {
+    bayCode: 'RAYON-A04',
+    label: 'Bay A04 — Épicerie (1 confirmed price error + 1 NOT_OBSERVED)',
+    imageSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    observed: [
+      {
+        detectedLabel: 'Pâte à Tartiner Noisette 400g',
+        packSizeLabel: '400g',
+        ean13: '3017620422003',
+        shelfPriceCents: 399, // +50c price mismatch vs 349c catalog
+        promoTagPresent: false,
+        observationStatus: 'OBSERVED',
+      },
+      {
+        detectedLabel: 'Huile d’Olive Vierge Extra Bio 75cl',
+        packSizeLabel: '75cl',
+        ean13: '3228857000123',
+        shelfPriceCents: 750,
+        promoTagPresent: true,
+        observationStatus: 'OBSERVED',
+      },
+    ],
+  },
+  'bay-clean': {
+    bayCode: 'RAYON-A04',
+    label: 'Bay A04 — Épicerie (All SKUs verified)',
+    imageSha256: '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4',
+    observed: [
+      {
+        detectedLabel: 'Huile d’Olive Vierge Extra Bio 75cl',
+        packSizeLabel: '75cl',
+        ean13: '3228857000123',
+        shelfPriceCents: 890,
+        promoTagPresent: false,
+        observationStatus: 'OBSERVED',
+      },
+      {
+        detectedLabel: 'Pâte à Tartiner Noisette 400g',
+        packSizeLabel: '400g',
+        ean13: '3017620422003',
+        shelfPriceCents: 349,
+        promoTagPresent: false,
+        observationStatus: 'OBSERVED',
+      },
+      {
+        detectedLabel: 'Café Moulu Arabica Pur 250g',
+        packSizeLabel: '250g',
+        ean13: '3560070123456',
+        shelfPriceCents: 420,
+        promoTagPresent: false,
+        observationStatus: 'OBSERVED',
+      },
+    ],
+  },
+};
+
+@Injectable()
+export class RayonPulseService implements OnModuleInit {
+  async onModuleInit() {
+    const count = await prisma.catalogSku.count();
+    if (count === 0) {
+      await prisma.catalogSku.createMany({
+        data: SEEDED_SKUS.map((s) => ({
+          ean13: s.ean13,
+          productName: s.productName,
+          expectedPriceCents: s.expectedPriceCents,
+          promoPriceCents: s.promoPriceCents,
+          minFacings: s.minFacings,
+        })),
+      });
+    }
+  }
+
+  async getCatalog() {
+    return prisma.catalogSku.findMany({ orderBy: { productName: 'asc' } });
+  }
+
+  getFixtures() {
+    return Object.entries(SYNTHETIC_BAY_FIXTURES).map(([id, f]) => ({
+      id,
+      bayCode: f.bayCode,
+      label: f.label,
+      imageSha256: f.imageSha256,
+    }));
+  }
+
+  async listAudits() {
+    return prisma.shelfAudit.findMany({
+      include: { tasks: true },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+    });
+  }
+
+  async runFixtureAudit(fixtureId: 'bay-price-error' | 'bay-clean') {
+    const fixture = SYNTHETIC_BAY_FIXTURES[fixtureId];
+    if (!fixture) {
+      throw new NotFoundException(`Unknown fixture ${fixtureId}`);
+    }
+
+    const dbSkus = await prisma.catalogSku.findMany();
+    const catalog: CatalogSkuRecord[] = dbSkus.map((s) => {
+      const meta = SEEDED_SKUS.find((seed) => seed.ean13 === s.ean13);
+      return {
+        id: s.id,
+        ean13: s.ean13,
+        productName: s.productName,
+        packSizeLabel: meta?.packSizeLabel ?? '',
+        expectedPriceCents: s.expectedPriceCents,
+        promoPriceCents: s.promoPriceCents,
+        promoCondition: meta?.promoCondition ?? null,
+        minFacings: s.minFacings,
+      };
+    });
+
+    const diff = compareShelfBayDeterministically(fixture.observed, catalog);
+
+    const audit = await prisma.shelfAudit.create({
+      data: {
+        bayCode: fixture.bayCode,
+        imageSha256: fixture.imageSha256,
+        reviewStatus: diff.reviewStatus,
+        tasks: {
+          create: diff.findings.map((f) => ({
+            ean13: f.ean13,
+            detectedLabel: f.detectedLabel,
+            issueType: f.issueType,
+            shelfPriceCents: f.shelfPriceCents,
+            expectedPriceCents: f.expectedPriceCents,
+            confirmed: !f.requiresReview,
+          })),
+        },
+      },
+      include: { tasks: true },
+    });
+
+    return {
+      audit,
+      findings: diff.findings,
+      errorCount: diff.errorCount,
+    };
+  }
+
+  async confirmAudit(auditId: string, body: ShelfAuditConfirmInput) {
+    const audit = await prisma.shelfAudit.findUnique({
+      where: { id: auditId },
+      include: { tasks: true },
+    });
+    if (!audit) {
+      throw new NotFoundException(`Audit ${auditId} not found`);
+    }
+
+    await prisma.restockTask.updateMany({
+      where: {
+        shelfAuditId: auditId,
+        id: { in: body.confirmedSkuIds },
+      },
+      data: { confirmed: true },
+    });
+
+    return prisma.shelfAudit.update({
+      where: { id: auditId },
+      data: {
+        reviewStatus: 'HUMAN_CONFIRMED',
+        reviewerInitials: body.reviewerInitials,
+      },
+      include: { tasks: true },
+    });
+  }
+}
