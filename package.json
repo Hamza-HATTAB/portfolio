@@ -1,0 +1,17 @@
+{
+  "name": "agency-portfolio-monorepo",
+  "private": true,
+  "packageManager": "pnpm@11.5.2",
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "scripts": {
+    "build:contracts": "pnpm --filter @portfolio/contracts build",
+    "dev:api": "pnpm --filter api start:dev",
+    "build:api": "pnpm --filter api build",
+    "dev:web": "pnpm --filter web dev",
+    "build:web": "pnpm --filter web build",
+    "db:generate": "pnpm --filter api prisma:generate",
+    "db:migrate": "pnpm --filter api prisma:migrate"
+  }
+}
