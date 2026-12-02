@@ -15,6 +15,7 @@ import {
   FIXED_PROMPTS_FR,
 } from './georadar.fixtures';
 import { runJsonLdSuggestionGraph } from './georadar.graph';
+import { GeoRadarQueue } from './georadar.queue';
 
 export interface GeoScanProgressEvent {
   scanId: string;
@@ -28,7 +29,18 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
   private redis: Redis | null = null;
   private readonly streams = new Map<string, Subject<GeoScanProgressEvent>>();
 
+  constructor(private readonly geoRadarQueue: GeoRadarQueue) {}
+
   async onModuleInit() {
+    this.geoRadarQueue.registerProcessor(async (payload) => {
+      await this.executeScanPipeline(
+        payload.scanId,
+        payload.brandName,
+        payload.domainUrl,
+        payload.verticalFr,
+        payload.promptsFr,
+      );
+    });
     if (process.env.REDIS_URL) {
       this.redis = new Redis(process.env.REDIS_URL, {
         maxRetriesPerRequest: 2,
@@ -149,8 +161,23 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
     });
 
     this.streams.set(scan.id, new Subject<GeoScanProgressEvent>());
-    // Execute pipeline asynchronously so client can attach @Sse() stream immediately
-    void this.executeScanPipeline(scan.id, brand.name, brand.domainUrl, brand.verticalFr, input.promptsFr);
+    const enqueued = await this.geoRadarQueue.enqueueScan({
+      scanId: scan.id,
+      brandName: brand.name,
+      domainUrl: brand.domainUrl,
+      verticalFr: brand.verticalFr,
+      promptsFr: input.promptsFr,
+    });
+    if (!enqueued) {
+      // Fallback to in-process execution if Redis queue is unavailable
+      void this.executeScanPipeline(
+        scan.id,
+        brand.name,
+        brand.domainUrl,
+        brand.verticalFr,
+        input.promptsFr,
+      );
+    }
 
     return { scanId: scan.id, status: 'RUNNING' };
   }
