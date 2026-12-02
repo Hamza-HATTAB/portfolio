@@ -6,7 +6,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
+async function apiResponse(path: string, options?: RequestInit) {
   const timeout = AbortSignal.timeout(60_000)
   const response = await fetch(`${API_URL}${path}`, {
     ...options,
@@ -20,7 +20,25 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
     throw new ApiError(message || `API returned HTTP ${response.status}.`, response.status)
   }
 
-  return response.json()
+  return response
+}
+
+export async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
+  return (await apiResponse(path, options)).json()
+}
+
+export async function downloadApiFile(path: string, filename: string, signal?: AbortSignal) {
+  const response = await apiResponse(path, { signal })
+  const file = await response.blob()
+  signal?.throwIfAborted()
+  const url = URL.createObjectURL(file)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = filename
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
 export function apiPost<T>(path: string, body?: object, signal?: AbortSignal) {
