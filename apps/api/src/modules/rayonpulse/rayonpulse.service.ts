@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   CatalogSkuRecord,
   ObservedShelfTag,
@@ -10,6 +10,7 @@ import {
 } from '@portfolio/contracts';
 import { computeBase64Sha256, extractStructuredVision } from '../../lib/vision';
 import { prisma } from '../../lib/prisma';
+import { LEGACY_WORKSPACE_ID } from '../../lib/workspace';
 
 const SEEDED_SKUS: Array<Omit<CatalogSkuRecord, 'id'>> = [
   {
@@ -107,12 +108,24 @@ export const SYNTHETIC_BAY_FIXTURES: Record<
 };
 
 @Injectable()
-export class RayonPulseService implements OnModuleInit {
-  async onModuleInit() {
-    const count = await prisma.catalogSku.count();
+export class RayonPulseService {
+  private catalogSeed?: Promise<void>;
+
+  private ensureCatalog() {
+    this.catalogSeed ??= this.seedCatalog().catch((error) => {
+      this.catalogSeed = undefined;
+      throw error;
+    });
+    return this.catalogSeed;
+  }
+
+  private async seedCatalog() {
+    const count = await prisma.catalogSku.count({ where: { workspaceId: LEGACY_WORKSPACE_ID } });
     if (count === 0) {
       await prisma.catalogSku.createMany({
+        skipDuplicates: true,
         data: SEEDED_SKUS.map((s) => ({
+          workspaceId: LEGACY_WORKSPACE_ID,
           ean13: s.ean13,
           productName: s.productName,
           expectedPriceCents: s.expectedPriceCents,
@@ -124,12 +137,17 @@ export class RayonPulseService implements OnModuleInit {
   }
 
   async getCatalog() {
-    return prisma.catalogSku.findMany({ orderBy: { productName: 'asc' } });
+    await this.ensureCatalog();
+    return prisma.catalogSku.findMany({
+      where: { workspaceId: LEGACY_WORKSPACE_ID },
+      orderBy: { productName: 'asc' },
+    });
   }
 
   async upsertCatalogSku(input: UpsertCatalogSkuInput) {
+    await this.ensureCatalog();
     return prisma.catalogSku.upsert({
-      where: { ean13: input.ean13 },
+      where: { workspaceId_ean13: { workspaceId: LEGACY_WORKSPACE_ID, ean13: input.ean13 } },
       update: {
         productName: input.productName,
         expectedPriceCents: input.expectedPriceCents,
@@ -137,6 +155,7 @@ export class RayonPulseService implements OnModuleInit {
         minFacings: input.minFacings,
       },
       create: {
+        workspaceId: LEGACY_WORKSPACE_ID,
         ean13: input.ean13,
         productName: input.productName,
         expectedPriceCents: input.expectedPriceCents,
@@ -148,7 +167,7 @@ export class RayonPulseService implements OnModuleInit {
 
   async exportAuditCsv(auditId: string): Promise<string> {
     const audit = await prisma.shelfAudit.findUnique({
-      where: { id: auditId },
+      where: { id: auditId, workspaceId: LEGACY_WORKSPACE_ID },
       include: { tasks: true },
     });
     if (!audit) {
@@ -180,6 +199,7 @@ export class RayonPulseService implements OnModuleInit {
 
   async listAudits() {
     return prisma.shelfAudit.findMany({
+      where: { workspaceId: LEGACY_WORKSPACE_ID },
       include: { tasks: true },
       orderBy: { createdAt: 'desc' },
       take: 10,
@@ -192,7 +212,7 @@ export class RayonPulseService implements OnModuleInit {
       throw new NotFoundException(`Unknown fixture ${fixtureId}`);
     }
 
-    const dbSkus = await prisma.catalogSku.findMany();
+    const dbSkus = await this.getCatalog();
     const catalog: CatalogSkuRecord[] = dbSkus.map((s) => {
       const meta = SEEDED_SKUS.find((seed) => seed.ean13 === s.ean13);
       return {
@@ -211,6 +231,7 @@ export class RayonPulseService implements OnModuleInit {
 
     const audit = await prisma.shelfAudit.create({
       data: {
+        workspaceId: LEGACY_WORKSPACE_ID,
         bayCode: fixture.bayCode,
         imageSha256: fixture.imageSha256,
         reviewStatus: diff.reviewStatus,
@@ -257,7 +278,7 @@ export class RayonPulseService implements OnModuleInit {
       }),
     });
 
-    const dbSkus = await prisma.catalogSku.findMany();
+    const dbSkus = await this.getCatalog();
     const catalog: CatalogSkuRecord[] = dbSkus.map((s) => {
       const meta = SEEDED_SKUS.find((seed) => seed.ean13 === s.ean13);
       return {
@@ -284,6 +305,7 @@ export class RayonPulseService implements OnModuleInit {
     const diff = compareShelfBayDeterministically(observed, catalog);
     const audit = await prisma.shelfAudit.create({
       data: {
+        workspaceId: LEGACY_WORKSPACE_ID,
         bayCode: extracted.data.bayCode || bayCode,
         imageSha256,
         reviewStatus: diff.reviewStatus,
@@ -311,7 +333,7 @@ export class RayonPulseService implements OnModuleInit {
 
   async confirmAudit(auditId: string, body: ShelfAuditConfirmInput) {
     const audit = await prisma.shelfAudit.findUnique({
-      where: { id: auditId },
+      where: { id: auditId, workspaceId: LEGACY_WORKSPACE_ID },
       include: { tasks: true },
     });
     if (!audit) {
@@ -321,13 +343,14 @@ export class RayonPulseService implements OnModuleInit {
     await prisma.restockTask.updateMany({
       where: {
         shelfAuditId: auditId,
+        shelfAudit: { workspaceId: LEGACY_WORKSPACE_ID },
         id: { in: body.confirmedSkuIds },
       },
       data: { confirmed: true },
     });
 
     return prisma.shelfAudit.update({
-      where: { id: auditId },
+      where: { id: auditId, workspaceId: LEGACY_WORKSPACE_ID },
       data: {
         reviewStatus: 'HUMAN_CONFIRMED',
         reviewerInitials: body.reviewerInitials,

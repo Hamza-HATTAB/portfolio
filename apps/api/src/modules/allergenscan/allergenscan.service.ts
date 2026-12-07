@@ -8,6 +8,7 @@ import {
 } from '@portfolio/contracts';
 import { computeBase64Sha256, extractStructuredVision } from '../../lib/vision';
 import { prisma } from '../../lib/prisma';
+import { LEGACY_WORKSPACE_ID } from '../../lib/workspace';
 
 export const SYNTHETIC_LABEL_FIXTURES = {
   'brioche-beurre': {
@@ -58,6 +59,7 @@ export class AllergenScanService {
 
   async listScans() {
     return prisma.allergenScan.findMany({
+      where: { workspaceId: LEGACY_WORKSPACE_ID },
       orderBy: { createdAt: 'desc' },
       take: 10,
     });
@@ -83,6 +85,7 @@ export class AllergenScanService {
 
     const scan = await prisma.allergenScan.create({
       data: {
+        workspaceId: LEGACY_WORKSPACE_ID,
         productName: fixture.productName,
         imageSha256: fixture.imageSha256,
         ingredientsTextFr: fixture.ingredientsTextFr,
@@ -134,6 +137,7 @@ export class AllergenScanService {
 
     const scan = await prisma.allergenScan.create({
       data: {
+        workspaceId: LEGACY_WORKSPACE_ID,
         productName: extracted.data.productName,
         imageSha256,
         ingredientsTextFr: extracted.data.ingredientsTextFr,
@@ -154,13 +158,13 @@ export class AllergenScanService {
   }
 
   async confirmScan(scanId: string, body: AllergenConfirmInput) {
-    const existing = await prisma.allergenScan.findUnique({ where: { id: scanId } });
+    const existing = await prisma.allergenScan.findUnique({ where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID } });
     if (!existing) {
       throw new NotFoundException(`Scan ${scanId} not found`);
     }
 
     return prisma.allergenScan.update({
-      where: { id: scanId },
+      where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID },
       data: {
         matchedAllergens: body.confirmedAllergens,
         dateType: body.confirmedDateType,
@@ -173,6 +177,7 @@ export class AllergenScanService {
 
   async listDishes() {
     return prisma.menuDish.findMany({
+      where: { workspaceId: LEGACY_WORKSPACE_ID },
       orderBy: { createdAt: 'desc' },
       take: 25,
     });
@@ -180,14 +185,18 @@ export class AllergenScanService {
 
   async createMenuDish(input: CreateMenuDishInput) {
     const scans = await prisma.allergenScan.findMany({
-      where: { id: { in: input.linkedScanIds } },
+      where: { workspaceId: LEGACY_WORKSPACE_ID, id: { in: input.linkedScanIds } },
     });
+    if (scans.length !== new Set(input.linkedScanIds).size) {
+      throw new NotFoundException('A linked ingredient scan was not found');
+    }
     const aggregatedAllergens = Array.from(
       new Set(scans.flatMap((s) => s.matchedAllergens)),
     ).sort();
 
     return prisma.menuDish.create({
       data: {
+        workspaceId: LEGACY_WORKSPACE_ID,
         dishName: input.dishName,
         categoryFr: input.categoryFr,
         linkedScanIds: input.linkedScanIds,
@@ -197,7 +206,10 @@ export class AllergenScanService {
   }
 
   async exportMenuMatrixCsv(): Promise<string> {
-    const dishes = await prisma.menuDish.findMany({ orderBy: { dishName: 'asc' } });
+    const dishes = await prisma.menuDish.findMany({
+      where: { workspaceId: LEGACY_WORKSPACE_ID },
+      orderBy: { dishName: 'asc' },
+    });
     const header = 'dishName,categoryFr,aggregatedAllergens,linkedIngredientsCount';
     const rows = dishes.map((d) =>
       [

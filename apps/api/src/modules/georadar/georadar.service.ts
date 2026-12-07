@@ -1,12 +1,13 @@
-import { BadRequestException, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import Redis from 'ioredis';
-import { Subject } from 'rxjs';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { distinctUntilChanged, exhaustMap, filter, takeWhile, timer } from 'rxjs';
 import {
   CreateGeoScanInput,
   computeMentionMetrics,
   extractVisiblePageFacts,
 } from '@portfolio/contracts';
 import { prisma } from '../../lib/prisma';
+import { RedisService } from '../../lib/redis.service';
+import { LEGACY_WORKSPACE_ID } from '../../lib/workspace';
 import {
   ALLOWLISTED_BRAND,
   BUNDLED_PAGE_HTML,
@@ -25,38 +26,28 @@ export interface GeoScanProgressEvent {
 }
 
 @Injectable()
-export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
-  private redis: Redis | null = null;
-  private readonly streams = new Map<string, Subject<GeoScanProgressEvent>>();
+export class GeoRadarService {
+  private readonly logger = new Logger(GeoRadarService.name);
+  private readonly progress = new Map<string, GeoScanProgressEvent>();
+  private replaySeed?: Promise<void>;
 
-  constructor(private readonly geoRadarQueue: GeoRadarQueue) {}
+  constructor(
+    private readonly geoRadarQueue: GeoRadarQueue,
+    private readonly redis: RedisService,
+  ) {}
 
-  async onModuleInit() {
-    this.geoRadarQueue.registerProcessor(async (payload) => {
-      await this.executeScanPipeline(
-        payload.scanId,
-        payload.brandName,
-        payload.domainUrl,
-        payload.verticalFr,
-        payload.promptsFr,
-      );
-    });
-    if (process.env.REDIS_URL) {
-      this.redis = new Redis(process.env.REDIS_URL, {
-        maxRetriesPerRequest: 2,
-        lazyConnect: true,
-      });
-      await this.redis.connect().catch(() => {
-        this.redis = null;
-      });
-    }
-    await this.ensureSeededReplay();
+  startWorker() {
+    this.geoRadarQueue.startWorker((payload) => this.executeScanPipeline(
+      payload.scanId, payload.brandName, payload.domainUrl, payload.verticalFr, payload.promptsFr,
+    ));
   }
 
-  async onModuleDestroy() {
-    if (this.redis) {
-      await this.redis.quit().catch(() => undefined);
-    }
+  private ensureReplay() {
+    this.replaySeed ??= this.ensureSeededReplay().catch((error) => {
+      this.replaySeed = undefined;
+      throw error;
+    });
+    return this.replaySeed;
   }
 
   getFixtureOverview() {
@@ -73,7 +64,9 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
   }
 
   async listScans() {
+    await this.ensureReplay();
     const scans = await prisma.scanRun.findMany({
+      where: { workspaceId: LEGACY_WORKSPACE_ID },
       include: {
         brand: true,
         mentions: true,
@@ -104,7 +97,9 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
   }
 
   async getTrends() {
+    await this.ensureReplay();
     const runs = await prisma.scanRun.findMany({
+      where: { workspaceId: LEGACY_WORKSPACE_ID },
       include: { mentions: true },
       orderBy: { createdAt: 'asc' },
       take: 20,
@@ -125,7 +120,7 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
 
   async exportMarkdownReport(scanId: string): Promise<string> {
     const scan = await prisma.scanRun.findUnique({
-      where: { id: scanId },
+      where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID },
       include: { brand: true, mentions: true, siteAudit: true },
     });
     if (!scan) {
@@ -153,23 +148,36 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
   }
 
   subscribeToScan(scanId: string) {
-    let subject = this.streams.get(scanId);
-    if (!subject) {
-      subject = new Subject<GeoScanProgressEvent>();
-      this.streams.set(scanId, subject);
-    }
-    return subject.asObservable();
+    return timer(0, 1500).pipe(
+      exhaustMap(async () => {
+        const scan = await prisma.scanRun.findUnique({
+          where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID },
+          select: { status: true },
+        });
+        if (!scan) throw new NotFoundException('Scan was not found');
+
+        const local = this.progress.get(scanId);
+        const cached = await this.redis.readyClient?.get(`georadar:progress:${scanId}`).catch(() => null);
+        const latest = local ?? (cached ? JSON.parse(cached) as GeoScanProgressEvent : null);
+        if (scan.status === 'RUNNING') return latest?.progress === 100 ? null : latest;
+        if (latest?.progress === 100) return latest;
+        return scan.status === 'COMPLETED'
+          ? { scanId, step: 'done', progress: 100, detail: 'Scan complete' }
+          : { scanId, step: 'error', progress: 100, detail: 'Scan failed' };
+      }),
+      filter((event): event is GeoScanProgressEvent => event !== null),
+      distinctUntilChanged((previous, next) => previous.step === next.step),
+      takeWhile((event) => event.progress < 100, true),
+    );
   }
 
   private emit(scanId: string, step: string, progress: number, detail: string) {
-    const subject = this.streams.get(scanId);
-    if (subject) {
-      subject.next({ scanId, step, progress, detail });
-      if (progress >= 100) {
-        subject.complete();
-        this.streams.delete(scanId);
-      }
-    }
+    const event = { scanId, step, progress, detail };
+    if (progress === 100) this.progress.delete(scanId);
+    else this.progress.set(scanId, event);
+    void this.redis.readyClient?.set(
+      `georadar:progress:${scanId}`, JSON.stringify(event), 'EX', 600,
+    ).catch(() => undefined);
   }
 
   async createAndRunScan(input: CreateGeoScanInput) {
@@ -183,33 +191,35 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
     }
 
     // Daily Redis scan cap (protects free-tier LLM & Neon quotas)
-    if (this.redis) {
+    const redis = this.redis.readyClient;
+    if (redis) {
       const dayKey = `georadar:daily:${new Date().toISOString().slice(0, 10)}`;
-      const count = await this.redis.incr(dayKey);
+      const count = await redis.incr(dayKey);
       if (count === 1) {
-        await this.redis.expire(dayKey, 86400);
+        await redis.expire(dayKey, 86400);
       }
       if (count > 25) {
         throw new BadRequestException('Daily demo scan quota (25) reached.');
       }
     }
 
+    await this.ensureReplay();
     let brand = await prisma.brand.findFirst({
-      where: { domainUrl: ALLOWLISTED_BRAND.domainUrl },
+      where: { workspaceId: LEGACY_WORKSPACE_ID, domainUrl: ALLOWLISTED_BRAND.domainUrl },
     });
     if (!brand) {
-      brand = await prisma.brand.create({ data: ALLOWLISTED_BRAND });
+      brand = await prisma.brand.create({ data: { ...ALLOWLISTED_BRAND, workspaceId: LEGACY_WORKSPACE_ID } });
     }
 
     const scan = await prisma.scanRun.create({
       data: {
+        workspaceId: LEGACY_WORKSPACE_ID,
         brandId: brand.id,
         status: 'RUNNING',
         mentionRatePercent: 0,
       },
     });
 
-    this.streams.set(scan.id, new Subject<GeoScanProgressEvent>());
     const enqueued = await this.geoRadarQueue.enqueueScan({
       scanId: scan.id,
       brandName: brand.name,
@@ -225,7 +235,7 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
         brand.domainUrl,
         brand.verticalFr,
         input.promptsFr,
-      );
+      ).catch((error: Error) => this.logger.error('Could not finish the GeoRadar scan', error.stack));
     }
 
     return { scanId: scan.id, status: 'RUNNING' };
@@ -238,6 +248,12 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
     verticalFr: string,
     promptsFr: string[],
   ) {
+    const scan = await prisma.scanRun.findUnique({
+      where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID },
+      select: { status: true },
+    });
+    if (scan?.status !== 'RUNNING') return;
+
     try {
       this.emit(scanId, 'facts', 20, 'Extracting visible HTML facts & AI crawler rules');
       const facts = extractVisiblePageFacts(BUNDLED_PAGE_HTML, domainUrl, BUNDLED_ROBOTS_TXT);
@@ -265,44 +281,41 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
         verticalFr,
       });
 
-      await prisma.engineMention.createMany({
-        data: samples.map((s) => ({
-          scanRunId: scanId,
-          promptFr: s.promptFr,
-          engine: s.engine,
-          model: s.model,
-          groundedSearch: s.groundedSearch,
-          brandMentioned: s.brandMentioned,
-          citedUrls: s.citedUrls,
-          status: s.status,
-          sampledAt: new Date(s.sampledAtIso),
-        })),
-      });
-
-      await prisma.siteAudit.create({
-        data: {
-          scanRunId: scanId,
-          hasJsonLd: facts.existingJsonLd.length > 0,
-          hasLlmsTxt: false,
-          patchSnippet: JSON.stringify({
-            proposedJsonLd: graphOut.proposedJsonLd,
-            validation: graphOut.validation,
-          }),
-        },
-      });
-
+      const siteAudit = {
+        hasJsonLd: facts.existingJsonLd.length > 0,
+        hasLlmsTxt: false,
+        patchSnippet: JSON.stringify({
+          proposedJsonLd: graphOut.proposedJsonLd,
+          validation: graphOut.validation,
+        }),
+      };
       await prisma.scanRun.update({
-        where: { id: scanId },
+        where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID },
         data: {
           status: 'COMPLETED',
           mentionRatePercent: metrics.mentionRatePercent,
+          mentions: {
+            deleteMany: {},
+            create: samples.map((s) => ({
+              promptFr: s.promptFr,
+              engine: s.engine,
+              model: s.model,
+              groundedSearch: s.groundedSearch,
+              brandMentioned: s.brandMentioned,
+              citedUrls: s.citedUrls,
+              status: s.status,
+              sampledAt: new Date(s.sampledAtIso),
+            })),
+          },
+          siteAudit: { upsert: { create: siteAudit, update: siteAudit } },
         },
       });
 
       this.emit(scanId, 'done', 100, `Completed: ${metrics.brandHits}/${metrics.successful} mentions`);
     } catch (err) {
-      await prisma.scanRun.update({
-        where: { id: scanId },
+      this.progress.delete(scanId);
+      await prisma.scanRun.updateMany({
+        where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID, status: 'RUNNING' },
         data: { status: 'FAILED' },
       });
       this.emit(scanId, 'error', 100, (err as Error).message);
@@ -367,10 +380,10 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async ensureSeededReplay() {
-    const existingCount = await prisma.scanRun.count();
+    const existingCount = await prisma.scanRun.count({ where: { workspaceId: LEGACY_WORKSPACE_ID } });
     if (existingCount > 0) return;
 
-    const brand = await prisma.brand.create({ data: ALLOWLISTED_BRAND });
+    const brand = await prisma.brand.create({ data: { ...ALLOWLISTED_BRAND, workspaceId: LEGACY_WORKSPACE_ID } });
     const facts = extractVisiblePageFacts(
       BUNDLED_PAGE_HTML,
       brand.domainUrl,
@@ -385,6 +398,7 @@ export class GeoRadarService implements OnModuleInit, OnModuleDestroy {
 
     await prisma.scanRun.create({
       data: {
+        workspaceId: LEGACY_WORKSPACE_ID,
         brandId: brand.id,
         status: 'COMPLETED',
         mentionRatePercent: metrics.mentionRatePercent,

@@ -7,6 +7,8 @@ export default defineConfig({
     path: "prisma/migrations",
   },
   datasource: {
-    url: env("DIRECT_URL"),
+    url: process.argv[2] === "generate"
+      ? process.env.DIRECT_URL || "postgresql://unused:unused@localhost:5432/unused"
+      : env("DIRECT_URL"),
   },
 });

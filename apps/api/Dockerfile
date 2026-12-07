@@ -1,18 +1,42 @@
-FROM node:24-slim AS base
-RUN corepack enable && corepack prepare pnpm@11.5.2 --activate
+FROM node:24-bookworm-slim AS base
 WORKDIR /app
 
+FROM base AS workspace
+RUN corepack enable \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends openssl \
+  && rm -rf /var/lib/apt/lists/*
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY packages/contracts/package.json ./packages/contracts/
 COPY apps/api/package.json ./apps/api/
-RUN pnpm install --frozen-lockfile --filter @portfolio/contracts --filter api
 
-COPY packages/contracts ./packages/contracts
-COPY apps/api ./apps/api
-RUN pnpm --filter @portfolio/contracts build \
+# Build this target to run the explicit release command: pnpm --filter api prisma:migrate
+FROM workspace AS build
+RUN pnpm --filter api... install --frozen-lockfile
+COPY packages/contracts/tsconfig.json ./packages/contracts/
+COPY packages/contracts/src ./packages/contracts/src
+COPY apps/api/nest-cli.json apps/api/prisma.config.ts apps/api/tsconfig.json ./apps/api/
+COPY apps/api/prisma ./apps/api/prisma
+COPY apps/api/src ./apps/api/src
+RUN pnpm build:contracts \
   && pnpm --filter api prisma:generate \
-  && pnpm --filter api build
+  && pnpm build:api
 
+FROM workspace AS production-deps
+RUN pnpm --filter api... install --prod --frozen-lockfile
+
+FROM base AS runtime
 ENV NODE_ENV=production
+COPY --from=production-deps /app/ /app/
+COPY --from=build /app/packages/contracts/dist ./packages/contracts/dist
+COPY --from=build /app/apps/api/dist/src ./apps/api/dist/src
+WORKDIR /app/apps/api
+RUN install -d -m 0700 -o node -g node var/evidence
+USER node
+
+FROM runtime AS worker
+CMD ["node", "dist/src/worker.js"]
+
+FROM runtime AS api
 EXPOSE 3001
-CMD ["sh", "-c", "pnpm --filter api prisma:migrate && node apps/api/dist/src/main.js"]
+CMD ["node", "dist/src/main.js"]

@@ -1,5 +1,7 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { Job, Queue, Worker } from 'bullmq';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Queue, Worker } from 'bullmq';
+import type { RedisOptions } from 'ioredis';
+import { RedisService } from '../../lib/redis.service';
 
 export interface GeoScanJobPayload {
   scanId: string;
@@ -9,71 +11,56 @@ export interface GeoScanJobPayload {
   promptsFr: string[];
 }
 
-export type GeoScanProcessor = (payload: GeoScanJobPayload) => Promise<void>;
-
-/**
- * Bounded on-demand BullMQ queue tuned for Upstash Free (500k cmd/mo cap):
- * 300s stalledInterval/guardInterval/drainDelay prevents idle polling burn.
- */
 @Injectable()
 export class GeoRadarQueue implements OnModuleInit, OnModuleDestroy {
-  private queue: Queue<GeoScanJobPayload> | null = null;
-  private worker: Worker<GeoScanJobPayload> | null = null;
-  private processor: GeoScanProcessor | null = null;
+  private readonly logger = new Logger(GeoRadarQueue.name);
+  private connection?: RedisOptions;
+  private queue?: Queue<GeoScanJobPayload>;
+  private worker?: Worker<GeoScanJobPayload>;
 
-  registerProcessor(fn: GeoScanProcessor) {
-    this.processor = fn;
-  }
+  constructor(private readonly redis: RedisService) {}
 
-  async onModuleInit() {
+  onModuleInit() {
     const redisUrl = process.env.REDIS_URL;
     if (!redisUrl) return;
+    const parsed = new URL(redisUrl);
+    this.connection = {
+      host: parsed.hostname,
+      port: Number(parsed.port || 6379),
+      username: parsed.username ? decodeURIComponent(parsed.username) : undefined,
+      password: parsed.password ? decodeURIComponent(parsed.password) : undefined,
+      db: Number(parsed.pathname.slice(1) || 0),
+      tls: parsed.protocol === 'rediss:' ? {} : undefined,
+    };
+  }
 
-    try {
-      const parsed = new URL(redisUrl);
-      const connection = {
-        host: parsed.hostname,
-        port: Number(parsed.port || 6379),
-        password: parsed.password || undefined,
-        tls: parsed.protocol === 'rediss:' ? {} : undefined,
-        maxRetriesPerRequest: null,
-      };
-
-      this.queue = new Queue<GeoScanJobPayload>('georadar-scans', {
-        connection,
-        defaultJobOptions: {
-          attempts: 2,
-          backoff: { type: 'exponential', delay: 2000 },
-          removeOnComplete: 50,
-          removeOnFail: 50,
-        },
-      });
-
-      this.worker = new Worker<GeoScanJobPayload>(
-        'georadar-scans',
-        async (job: Job<GeoScanJobPayload>) => {
-          if (this.processor) {
-            await this.processor(job.data);
-          }
-        },
-        {
-          connection,
-          concurrency: 1,
-          stalledInterval: 300_000,
-          drainDelay: 300,
-        },
-      );
-    } catch {
-      this.queue = null;
-      this.worker = null;
-    }
+  startWorker(process: (payload: GeoScanJobPayload) => Promise<void>) {
+    if (!this.connection || this.worker) return;
+    this.worker = new Worker<GeoScanJobPayload>(
+      'georadar-scans',
+      async (job) => process(job.data),
+      {
+        connection: { ...this.connection, maxRetriesPerRequest: null },
+        concurrency: 1,
+        stalledInterval: 300_000,
+        drainDelay: 300,
+      },
+    );
+    this.worker.on('error', (error) => this.logger.warn(`GeoRadar worker Redis error: ${error.message}`));
   }
 
   async enqueueScan(payload: GeoScanJobPayload): Promise<boolean> {
-    if (!this.queue) return false;
-    await this.queue.add('georadar.scan', payload, {
-      jobId: `scan-${payload.scanId}`,
+    if (!this.connection || !this.redis.readyClient) return false;
+    this.queue ??= new Queue<GeoScanJobPayload>('georadar-scans', {
+      connection: { ...this.connection, maxRetriesPerRequest: 1 },
+      defaultJobOptions: {
+        attempts: 2,
+        backoff: { type: 'exponential', delay: 2000 },
+        removeOnComplete: 50,
+        removeOnFail: 50,
+      },
     });
+    await this.queue.add('georadar.scan', payload, { jobId: `scan-${payload.scanId}` });
     return true;
   }
 

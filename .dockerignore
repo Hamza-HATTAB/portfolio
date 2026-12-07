@@ -1,0 +1,15 @@
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+.git
+**/.next
+**/.expo
+*.log
+**/*.log
+.agents
+.aws
+.codex
+**/var/evidence
+apps/api/src/generated
+**/*.tsbuildinfo

@@ -8,67 +8,183 @@ datasource db {
   provider = "postgresql"
 }
 
-// ============================================================================
-// 1. ShieldCache AI
-// ============================================================================
-model Tenant {
-  id                  String            @id @default(uuid())
-  name                String
-  monthlyRequestCap   Int               @default(1000)
-  requestsUsed        Int               @default(0)
-  createdAt           DateTime          @default(now())
-  apiKeys             ApiKey[]
-  auditLogs           GatewayAuditLog[]
+model Workspace {
+  id                String            @id @default(uuid())
+  name              String
+  monthlyRequestCap Int               @default(1000)
+  requestsUsed      Int               @default(0)
+  createdAt         DateTime          @default(now())
+  apiKeys           ApiKey[]
+  auditLogs         GatewayAuditLog[]
+  memberships       Membership[]
+  evidenceAssets    EvidenceAsset[]
+  auditEvents       AuditEvent[]
+  brands            Brand[]
+  scanRuns          ScanRun[]
+  allergenScans     AllergenScan[]
+  menuDishes        MenuDish[]
+  catalogSkus       CatalogSku[]
+  shelfAudits       ShelfAudit[]
+
+  @@map("Tenant")
+}
+
+model User {
+  id          String       @id @default(uuid())
+  issuer      String
+  subject     String
+  displayName String
+  createdAt   DateTime     @default(now())
+  memberships Membership[]
+
+  @@unique([issuer, subject])
+}
+
+enum WorkspaceRole {
+  OWNER
+  MANAGER
+  OPERATOR
+  REVIEWER
+  VIEWER
+}
+
+model Membership {
+  id          String        @id @default(uuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole
+  revokedAt   DateTime?
+  createdAt   DateTime      @default(now())
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
 }
 
 model ApiKey {
-  id        String   @id @default(uuid())
-  tenantId  String
-  keyHash   String   @unique
-  label     String
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now())
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id          String    @id @default(uuid())
+  workspaceId String    @map("tenantId")
+  prefix      String
+  keyHash     String    @unique
+  scopes      String[]  @default([])
+  label       String
+  active      Boolean   @default(true)
+  expiresAt   DateTime?
+  revokedAt   DateTime?
+  lastUsedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 }
 
 model GatewayAuditLog {
-  id                String   @id @default(uuid())
-  tenantId          String
-  requestId         String   @unique
-  model             String
-  cacheHit          Boolean
-  piiMatchedTypes   String[]
-  promptTokens      Int      @default(0)
-  completionTokens  Int      @default(0)
-  latencyMs         Int
-  statusCode        Int
-  createdAt         DateTime @default(now())
-  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id               String    @id @default(uuid())
+  tenantId         String
+  requestId        String    @unique
+  model            String
+  cacheHit         Boolean
+  piiMatchedTypes  String[]
+  promptTokens     Int       @default(0)
+  completionTokens Int       @default(0)
+  latencyMs        Int
+  statusCode       Int
+  createdAt        DateTime  @default(now())
+  workspace        Workspace @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, createdAt])
+}
+
+enum EvidenceStatus {
+  PENDING
+  READY
+}
+
+model EvidenceAsset {
+  id          String           @id @default(uuid())
+  workspaceId String
+  product     String
+  objectKey   String           @unique
+  sha256      String?
+  mime        String?
+  byteLength  Int?
+  width       Int?
+  height      Int?
+  status      EvidenceStatus   @default(PENDING)
+  expiresAt   DateTime?
+  createdById String
+  createdAt   DateTime         @default(now())
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  regions     EvidenceRegion[]
+
+  @@index([workspaceId])
+}
+
+model EvidenceRegion {
+  id      String        @id @default(uuid())
+  assetId String
+  x       Float
+  y       Float
+  w       Float
+  h       Float
+  kind    String
+  asset   EvidenceAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@index([assetId])
+}
+
+enum AuditActorType {
+  USER
+  API_KEY
+}
+
+model AuditEvent {
+  id            String         @id @default(uuid())
+  workspaceId   String
+  actorType     AuditActorType
+  actorId       String
+  action        String
+  entityType    String
+  entityId      String
+  entityVersion Int
+  requestId     String
+  occurredAt    DateTime       @default(now())
+  before        Json?
+  after         Json?
+  reason        String?
+  workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, occurredAt])
 }
 
 // ============================================================================
 // 2. GeoRadar FR
 // ============================================================================
 model Brand {
-  id         String    @id @default(uuid())
-  name       String
-  domainUrl  String
-  verticalFr String
-  createdAt  DateTime  @default(now())
-  scans      ScanRun[]
+  id          String    @id @default(uuid())
+  workspaceId String
+  name        String
+  domainUrl   String
+  verticalFr  String
+  createdAt   DateTime  @default(now())
+  scans       ScanRun[]
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+
+  @@unique([id, workspaceId])
+  @@index([workspaceId])
 }
 
 model ScanRun {
   id                 String          @id @default(uuid())
+  workspaceId        String
   brandId            String
   status             String          @default("COMPLETED")
   mentionRatePercent Float           @default(0)
   createdAt          DateTime        @default(now())
-  brand              Brand           @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  brand              Brand           @relation(fields: [brandId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
   mentions           EngineMention[]
   siteAudit          SiteAudit?
+  workspace          Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId])
 }
 
 model EngineMention {
@@ -98,7 +214,8 @@ model SiteAudit {
 // 3. AllergenScan FR
 // ============================================================================
 model AllergenScan {
-  id                  String   @id @default(uuid())
+  id                  String    @id @default(uuid())
+  workspaceId         String
   productName         String
   imageSha256         String
   ingredientsTextFr   String
@@ -106,50 +223,65 @@ model AllergenScan {
   matchedAllergens    String[]
   dateType            String
   expiryIsoDate       String?
-  reviewStatus        String   @default("REVIEW_REQUIRED")
+  reviewStatus        String    @default("REVIEW_REQUIRED")
   reviewerInitials    String?
-  createdAt           DateTime @default(now())
+  createdAt           DateTime  @default(now())
+  workspace           Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId])
 }
 
 model MenuDish {
-  id                  String   @id @default(uuid())
+  id                  String    @id @default(uuid())
+  workspaceId         String
   dishName            String
   categoryFr          String
   linkedScanIds       String[]
   aggregatedAllergens String[]
-  createdAt           DateTime @default(now())
+  createdAt           DateTime  @default(now())
+  workspace           Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId])
 }
 
 // ============================================================================
 // 4. RayonPulse AI
 // ============================================================================
 model CatalogSku {
-  id                 String   @id @default(uuid())
-  ean13              String   @unique
+  id                 String    @id @default(uuid())
+  workspaceId        String
+  ean13              String
   productName        String
   expectedPriceCents Int
   promoPriceCents    Int?
-  minFacings         Int      @default(2)
+  minFacings         Int       @default(2)
+  workspace          Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+
+  @@unique([workspaceId, ean13])
 }
 
 model ShelfAudit {
   id               String        @id @default(uuid())
+  workspaceId      String
   bayCode          String
   imageSha256      String
   reviewStatus     String        @default("REVIEW_REQUIRED")
   reviewerInitials String?
   createdAt        DateTime      @default(now())
   tasks            RestockTask[]
+  workspace        Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId])
 }
 
 model RestockTask {
-  id                String     @id @default(uuid())
-  shelfAuditId      String
-  ean13             String?
-  detectedLabel     String
-  issueType         String
-  shelfPriceCents   Int?
+  id                 String     @id @default(uuid())
+  shelfAuditId       String
+  ean13              String?
+  detectedLabel      String
+  issueType          String
+  shelfPriceCents    Int?
   expectedPriceCents Int?
-  confirmed         Boolean    @default(false)
-  shelfAudit        ShelfAudit @relation(fields: [shelfAuditId], references: [id], onDelete: Cascade)
+  confirmed          Boolean    @default(false)
+  shelfAudit         ShelfAudit @relation(fields: [shelfAuditId], references: [id], onDelete: Cascade)
 }
