@@ -1,3 +1,4 @@
+import { LabelExtractionProcessor } from '../modules/allergenscan/label-extraction.processor';
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { GeoCrawlerService } from '../modules/georadar/crawler.service';
@@ -22,10 +23,10 @@ import { OutboxDispatcherService } from './outbox-dispatcher.service';
   providers: [
     BudgetService, IdempotencyService, JobWorkerService, OperationEventsService,
     OperationsService, OutboxDispatcherService, GeoCrawlerService, GroundedProvider, LiveGeoScanService,
-    AssortmentService, ShelfExtractionProcessor, ShelfReviewService,
+    AssortmentService, ShelfExtractionProcessor, ShelfReviewService, LabelExtractionProcessor,
   ],
   exports: [
-    JobWorkerService, LiveGeoScanService, OperationEventsService, AssortmentService, ShelfExtractionProcessor, ShelfReviewService,
+    JobWorkerService, LiveGeoScanService, OperationEventsService, AssortmentService, ShelfExtractionProcessor, ShelfReviewService, LabelExtractionProcessor,
   ],
 })
 export class JobsModule {}

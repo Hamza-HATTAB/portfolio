@@ -15,7 +15,8 @@ import {
   skuSchema, storeSchema, taskPatchSchema,
 } from './rayonpulse.schemas';
 import { ShelfExtractionProcessor } from './shelf-extraction.processor';
-import { requireReviewVersion, ShelfReviewService } from './shelf-review.service';
+import { requireVersion } from '../../lib/if-match';
+import { ShelfReviewService } from './shelf-review.service';
 import { exportRows, listTasks, taskCsv } from './task-export';
 
 @Controller('v1/workspaces/:wid/rayon')
@@ -132,7 +133,7 @@ export class RayonPulseController {
     @Headers('idempotency-key') key: string | undefined, @Headers('if-match') ifMatch: string | undefined,
     @Body({ schema: reviewSchema }) body: z.infer<typeof reviewSchema>,
   ) {
-    const result = await this.reviews.review(request, id, requireReviewVersion(ifMatch), requireIdempotencyKey(key), body);
+    const result = await this.reviews.review(request, id, requireVersion(ifMatch, 'audit'), requireIdempotencyKey(key), body);
     const reviewed = result.response as { version: number };
     response.set('ETag', `"${reviewed.version}"`).status(result.statusCode).json(result.response);
   }

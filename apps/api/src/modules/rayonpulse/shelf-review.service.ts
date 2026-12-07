@@ -1,5 +1,5 @@
 import {
-  BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable,
+  BadRequestException, ConflictException, ForbiddenException, Injectable,
   NotFoundException, PreconditionFailedException,
 } from '@nestjs/common';
 import type { z } from 'zod';
@@ -20,14 +20,6 @@ const actionForIssue: Partial<Record<ShelfFindingIssue, RestockTaskKind>> = {
   PRICE_MISMATCH: 'FIX_PRICE',
   PROMO_MISMATCH: 'FIX_PROMO',
 };
-
-export function requireReviewVersion(header?: string) {
-  if (!header) throw new HttpException('If-Match is required', 428);
-  const match = /^(?:"([1-9]\d{0,9})"|([1-9]\d{0,9}))$/.exec(header);
-  const version = Number(match?.[1] ?? match?.[2]);
-  if (!match || version > 2_147_483_647) throw new BadRequestException('If-Match must contain a single strong audit version');
-  return version;
-}
 
 interface ActorContext {
   workspace: WorkspaceAccess;

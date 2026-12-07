@@ -1,3 +1,4 @@
+import { csvCell } from '../../lib/csv';
 import type { Prisma } from '../../generated/prisma/client';
 import { prisma } from '../../lib/prisma';
 
@@ -36,13 +37,6 @@ export function exportRows(tasks: Awaited<ReturnType<typeof listTasks>>) {
     createdAt: task.createdAt.toISOString(),
     resolvedAt: task.resolvedAt?.toISOString() ?? null,
   }));
-}
-
-function csvCell(value: string | number | null) {
-  if (value === null) return '';
-  if (typeof value === 'number') return String(value);
-  const formula = /^[\t\r\n]|^[\s\p{Cc}\p{Cf}]*[=+@-]/u.test(value.normalize('NFKC'));
-  return `"${formula ? "'" : ''}${value.replace(/"/g, '""')}"`;
 }
 
 export function taskCsv(rows: ReturnType<typeof exportRows>) {

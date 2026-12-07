@@ -1,224 +1,90 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import {
-  AllergenConfirmInput,
-  AllergenExtractionSchema,
-  CreateMenuDishInput,
-  VisionImageUploadInput,
-  matchEuAllergensFr,
-} from '@portfolio/contracts';
-import { computeBase64Sha256, extractStructuredVision } from '../../lib/vision';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import type { z } from 'zod';
+import type { AuthorizedWorkspaceRequest } from '../../auth/decorators';
 import { prisma } from '../../lib/prisma';
-import { LEGACY_WORKSPACE_ID } from '../../lib/workspace';
+import { allergenTransaction, auditAllergen, requireEstablishment } from './allergenscan.persistence';
+import type { establishmentPatchSchema, establishmentSchema, scanQuerySchema } from './allergenscan.schemas';
 
-export const SYNTHETIC_LABEL_FIXTURES = {
-  'brioche-beurre': {
-    id: 'brioche-beurre',
-    label: 'Brioche Artisanale (Lait + Oeufs + Gluten + Traces Fruits à coque)',
-    productName: 'Brioche Pur Beurre Tranchée 500g',
-    imageSha256: '4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a',
-    ingredientsTextFr:
-      'Farine de froment (blé), beurre concentré (lait) 22%, oeufs frais, sucre, levain, sel.',
-    precautionaryTextFr: 'Peut contenir des traces de noisettes, amandes et soja.',
-    dateType: 'DDM' as const,
-    expiryIsoDate: '2026-12-18',
-  },
-  'sauce-cesar': {
-    id: 'sauce-cesar',
-    label: 'Sauce César Traiteur (Poisson + Oeufs + Moutarde + Sulfites)',
-    productName: 'Sauce César Conditionnée 1L',
-    imageSha256: 'e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683',
-    ingredientsTextFr:
-      'Huile de colza, eau, jaune d’oeuf, fromage affiné (lait), anchois (poisson), moutarde de Dijon (sulfites E220).',
-    precautionaryTextFr: null,
-    dateType: 'DLC' as const,
-    expiryIsoDate: '2026-12-05',
-  },
-  'etiquette-floue': {
-    id: 'etiquette-floue',
-    label: 'Étiquette Humide / Date Illisible (Revue opérateur requise)',
-    productName: 'Préparation Boulangère Mixte (Lecture partielle)',
-    imageSha256: '7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451',
-    ingredientsTextFr: 'Farine de blé, lactosérum en poudre, lécithine de soja.',
-    precautionaryTextFr: 'Traces éventuelles de sésame [texte partiellement illisible].',
-    dateType: 'UNKNOWN' as const,
-    expiryIsoDate: null,
-  },
-} as const;
+const scanPageSize = 50;
+const lineInclude = { supplierProduct: true, delivery: { include: { establishment: true, supplier: true } } } as const;
 
 @Injectable()
 export class AllergenScanService {
-  getFixtures() {
-    return Object.values(SYNTHETIC_LABEL_FIXTURES).map((f) => ({
-      id: f.id,
-      label: f.label,
-      productName: f.productName,
-      dateType: f.dateType,
-      expiryIsoDate: f.expiryIsoDate,
-    }));
+  listEstablishments(workspaceId: string) {
+    return prisma.establishment.findMany({ where: { workspaceId }, orderBy: { code: 'asc' } });
   }
 
-  async listScans() {
-    return prisma.allergenScan.findMany({
-      where: { workspaceId: LEGACY_WORKSPACE_ID },
-      orderBy: { createdAt: 'desc' },
-      take: 10,
+  createEstablishment(ctx: AuthorizedWorkspaceRequest, input: z.infer<typeof establishmentSchema>) {
+    return allergenTransaction(async (tx) => {
+      const establishment = await tx.establishment.create({ data: { workspaceId: ctx.workspace.id, ...input } });
+      await auditAllergen(tx, ctx, 'Establishment', establishment.id, 'allergen.establishment.created', 1, input);
+      return establishment;
     });
   }
 
-  async runFixtureScan(fixtureId: keyof typeof SYNTHETIC_LABEL_FIXTURES) {
-    const fixture = SYNTHETIC_LABEL_FIXTURES[fixtureId];
-    if (!fixture) {
-      throw new NotFoundException(`Unknown fixture ${fixtureId}`);
-    }
-
-    const matched = matchEuAllergensFr(
-      fixture.ingredientsTextFr,
-      fixture.precautionaryTextFr,
-    );
-
-    const uniqueAllergens = Array.from(
-      new Set([
-        ...matched.ingredientMatches.map((m) => m.allergen),
-        ...matched.precautionaryMatches.map((m) => m.allergen),
-      ]),
-    );
-
-    const scan = await prisma.allergenScan.create({
-      data: {
-        workspaceId: LEGACY_WORKSPACE_ID,
-        productName: fixture.productName,
-        imageSha256: fixture.imageSha256,
-        ingredientsTextFr: fixture.ingredientsTextFr,
-        precautionaryTextFr: fixture.precautionaryTextFr,
-        matchedAllergens: uniqueAllergens,
-        dateType: fixture.dateType,
-        expiryIsoDate: fixture.expiryIsoDate,
-        reviewStatus: matched.reviewStatus, // Always REVIEW_REQUIRED until operator sign-off
-      },
-    });
-
-    return {
-      scan,
-      ingredientMatches: matched.ingredientMatches,
-      precautionaryMatches: matched.precautionaryMatches,
-    };
-  }
-
-  async runUploadedLabelScan(input: VisionImageUploadInput) {
-    const imageSha256 = computeBase64Sha256(input.imageBase64);
-    const fallbackFixture = SYNTHETIC_LABEL_FIXTURES['brioche-beurre'];
-
-    const extracted = await extractStructuredVision({
-      imageBase64: input.imageBase64,
-      mimeType: input.mimeType,
-      prompt:
-        'Extract French food label fields as JSON: { productName, ingredientsTextFr, precautionaryTextFr, dateType ("DLC"|"DDM"|"UNKNOWN"), expiryIsoDate ("YYYY-MM-DD"|null) }.',
-      schema: AllergenExtractionSchema,
-      fallback: () => ({
-        productName: fallbackFixture.productName,
-        ingredientsTextFr: fallbackFixture.ingredientsTextFr,
-        precautionaryTextFr: fallbackFixture.precautionaryTextFr,
-        dateType: fallbackFixture.dateType,
-        expiryIsoDate: fallbackFixture.expiryIsoDate,
-      }),
-    });
-
-    const matched = matchEuAllergensFr(
-      extracted.data.ingredientsTextFr,
-      extracted.data.precautionaryTextFr,
-    );
-
-    const uniqueAllergens = Array.from(
-      new Set([
-        ...matched.ingredientMatches.map((m) => m.allergen),
-        ...matched.precautionaryMatches.map((m) => m.allergen),
-      ]),
-    );
-
-    const scan = await prisma.allergenScan.create({
-      data: {
-        workspaceId: LEGACY_WORKSPACE_ID,
-        productName: extracted.data.productName,
-        imageSha256,
-        ingredientsTextFr: extracted.data.ingredientsTextFr,
-        precautionaryTextFr: extracted.data.precautionaryTextFr,
-        matchedAllergens: uniqueAllergens,
-        dateType: extracted.data.dateType,
-        expiryIsoDate: extracted.data.expiryIsoDate,
-        reviewStatus: matched.reviewStatus,
-      },
-    });
-
-    return {
-      scan,
-      ingredientMatches: matched.ingredientMatches,
-      precautionaryMatches: matched.precautionaryMatches,
-      extractionSource: extracted.source,
-    };
-  }
-
-  async confirmScan(scanId: string, body: AllergenConfirmInput) {
-    const existing = await prisma.allergenScan.findUnique({ where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID } });
-    if (!existing) {
-      throw new NotFoundException(`Scan ${scanId} not found`);
-    }
-
-    return prisma.allergenScan.update({
-      where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID },
-      data: {
-        matchedAllergens: body.confirmedAllergens,
-        dateType: body.confirmedDateType,
-        expiryIsoDate: body.confirmedExpiryIsoDate,
-        reviewStatus: 'HUMAN_CONFIRMED',
-        reviewerInitials: body.reviewerInitials,
-      },
+  patchEstablishment(
+    ctx: AuthorizedWorkspaceRequest, id: string, { archived, ...input }: z.infer<typeof establishmentPatchSchema>,
+  ) {
+    return allergenTransaction(async (tx) => {
+      const workspaceId = ctx.workspace.id;
+      const previous = await requireEstablishment(tx, workspaceId, id);
+      const archivedAt = archived === undefined ? undefined : archived ? previous.archivedAt ?? new Date() : null;
+      const establishment = await tx.establishment.update({ where: { workspaceId, id }, data: { ...input, archivedAt } });
+      await auditAllergen(tx, ctx, 'Establishment', id, 'allergen.establishment.updated', 1, {
+        code: establishment.code, name: establishment.name, timeZone: establishment.timeZone,
+        archivedAt: establishment.archivedAt?.toISOString() ?? null,
+      });
+      return establishment;
     });
   }
 
-  async listDishes() {
-    return prisma.menuDish.findMany({
-      where: { workspaceId: LEGACY_WORKSPACE_ID },
-      orderBy: { createdAt: 'desc' },
-      take: 25,
-    });
-  }
-
-  async createMenuDish(input: CreateMenuDishInput) {
+  async listScans(workspaceId: string, filters: z.infer<typeof scanQuerySchema>) {
+    const { establishmentId, supplierId, lotCode, status, from, to, cursor } = filters;
+    const after = cursor
+      ? await prisma.allergenScan.findUnique({ where: { id: cursor, workspaceId }, select: { id: true, createdAt: true } })
+      : null;
+    if (cursor && !after) throw new BadRequestException('Invalid scan cursor');
     const scans = await prisma.allergenScan.findMany({
-      where: { workspaceId: LEGACY_WORKSPACE_ID, id: { in: input.linkedScanIds } },
-    });
-    if (scans.length !== new Set(input.linkedScanIds).size) {
-      throw new NotFoundException('A linked ingredient scan was not found');
-    }
-    const aggregatedAllergens = Array.from(
-      new Set(scans.flatMap((s) => s.matchedAllergens)),
-    ).sort();
-
-    return prisma.menuDish.create({
-      data: {
-        workspaceId: LEGACY_WORKSPACE_ID,
-        dishName: input.dishName,
-        categoryFr: input.categoryFr,
-        linkedScanIds: input.linkedScanIds,
-        aggregatedAllergens,
+      where: {
+        workspaceId, establishmentId, extractionStatus: status,
+        deliveryLine: { supplierId, lotCode },
+        createdAt: { gte: from ? new Date(from) : undefined, lte: to ? new Date(to) : undefined },
+        OR: after ? [{ createdAt: { lt: after.createdAt } }, { createdAt: after.createdAt, id: { lt: after.id } }] : undefined,
       },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: scanPageSize + 1,
+      include: { deliveryLine: { include: lineInclude }, revisions: {
+        take: 1, orderBy: { number: 'desc' }, select: { id: true, number: true, status: true, version: true },
+      } },
     });
+    const items = scans.slice(0, scanPageSize);
+    return { items, nextCursor: scans.length > scanPageSize ? items[items.length - 1].id : null };
   }
 
-  async exportMenuMatrixCsv(): Promise<string> {
-    const dishes = await prisma.menuDish.findMany({
-      where: { workspaceId: LEGACY_WORKSPACE_ID },
-      orderBy: { dishName: 'asc' },
-    });
-    const header = 'dishName,categoryFr,aggregatedAllergens,linkedIngredientsCount';
-    const rows = dishes.map((d) =>
-      [
-        `"${d.dishName.replace(/"/g, '""')}"`,
-        `"${d.categoryFr.replace(/"/g, '""')}"`,
-        `"${d.aggregatedAllergens.join(' | ')}"`,
-        d.linkedScanIds.length,
-      ].join(','),
-    );
-    return [header, ...rows].join('\n');
+  async getScan(workspaceId: string, id: string) {
+    const result = await prisma.$transaction(async (tx) => {
+      const scan = await tx.allergenScan.findUnique({
+        where: { workspaceId, id }, include: { deliveryLine: { include: lineInclude } },
+      });
+      if (!scan) throw new NotFoundException('Allergen scan was not found');
+      const revision = await tx.labelRevision.findFirst({
+        where: { workspaceId, scanId: id }, orderBy: { number: 'desc' },
+        include: { evidence: { orderBy: [{ sourceField: 'asc' }, { startOffset: 'asc' }, { id: 'asc' }] } },
+      });
+      const activeSigned = revision?.status === 'DRAFT'
+        ? await tx.labelRevision.findFirst({
+          where: { workspaceId, scanId: id, status: 'SIGNED' }, orderBy: { number: 'desc' }, select: { id: true },
+        })
+        : revision;
+      const { evidence = [], ...currentRevision } = revision ?? {};
+      return { scan, currentRevision: revision ? currentRevision : null, evidence, activeSignedRevisionId: activeSigned?.id ?? null };
+    }, { isolationLevel: 'RepeatableRead' });
+    return result;
+  }
+
+  async extractionStatus(workspaceId: string, id: string) {
+    const scan = await prisma.allergenScan.findUnique({ where: { workspaceId, id }, select: { extractionStatus: true } });
+    if (!scan) throw new NotFoundException('Allergen scan was not found');
+    return scan.extractionStatus;
   }
 }

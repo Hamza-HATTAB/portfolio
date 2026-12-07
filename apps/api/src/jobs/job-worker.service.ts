@@ -1,3 +1,4 @@
+import { LABEL_EXTRACTION_JOB, LabelExtractionProcessor } from '../modules/allergenscan/label-extraction.processor';
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { DelayedError, UnrecoverableError, Worker } from 'bullmq';
 import { GEO_LIVE_SCAN_JOB, GeoScanBusy, LiveGeoScanService } from '../modules/georadar/live-scan.service';
@@ -16,6 +17,7 @@ export class JobWorkerService implements OnModuleDestroy {
     private readonly live: LiveGeoScanService,
     private readonly shelfExtraction: ShelfExtractionProcessor,
     private readonly shelfReview: ShelfReviewService,
+    private readonly labelExtraction: LabelExtractionProcessor,
     private readonly dispatcher: OutboxDispatcherService,
   ) {}
 
@@ -29,6 +31,7 @@ export class JobWorkerService implements OnModuleDestroy {
       [GEO_SCAN_JOB, this.operations],
       [SHELF_EXTRACTION_JOB, this.shelfExtraction],
       [SHELF_REVIEW_EVENT, this.shelfReview],
+      [LABEL_EXTRACTION_JOB, this.labelExtraction],
     ]);
     this.worker = new Worker<OperationJob>(OPERATIONS_QUEUE, async (job, token) => {
       const handler = handlers.get(job.name);

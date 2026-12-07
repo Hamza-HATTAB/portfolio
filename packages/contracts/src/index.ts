@@ -1,3 +1,4 @@
+import { EuAllergenEnum } from './annex-ii.fr';
 import { z } from 'zod';
 
 // Shared review status for operator-in-the-loop workflows
@@ -60,23 +61,7 @@ export type GeoEngineSample = z.infer<typeof GeoEngineSampleSchema>;
 // ============================================================================
 // 3. AllergenScan FR — EU 1169/2011 Annex II + DLC/DDM + Mandatory Review
 // ============================================================================
-export const EuAllergenEnum = z.enum([
-  'GLUTEN',
-  'CRUSTACEANS',
-  'EGGS',
-  'FISH',
-  'PEANUTS',
-  'SOYBEANS',
-  'MILK',
-  'NUTS',
-  'CELERY',
-  'MUSTARD',
-  'SESAME',
-  'SULPHITES',
-  'LUPIN',
-  'MOLLUSCS',
-]);
-export type EuAllergen = z.infer<typeof EuAllergenEnum>;
+export * from './annex-ii.fr';
 
 export const AllergenExtractionSchema = z.object({
   productName: z.string().min(1),
