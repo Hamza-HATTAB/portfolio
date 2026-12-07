@@ -1,6 +1,5 @@
 import { createApiApp } from './api-app';
 import { JobWorkerService } from './jobs/job-worker.service';
-import { GeoRadarService } from './modules/georadar/georadar.service';
 
 async function bootstrap() {
   const app = await createApiApp();
@@ -9,7 +8,6 @@ async function bootstrap() {
   await app.listen(port);
   if (process.env.RUN_EMBEDDED_WORKER === 'true') {
     app.get(JobWorkerService).start();
-    app.get(GeoRadarService).startWorker();
   }
 }
 

@@ -4,8 +4,7 @@ import {
 } from '@portfolio/contracts';
 import type { Prisma } from '../generated/prisma/client';
 import { prisma } from '../lib/prisma';
-import { ALLOWLISTED_BRAND, BUNDLED_PAGE_HTML, DATED_REPLAY_SAMPLES } from '../modules/georadar/georadar.fixtures';
-import { runJsonLdSuggestionGraph } from '../modules/georadar/georadar.graph';
+import { ALLOWLISTED_BRAND, BUNDLED_PAGE_HTML, DATED_REPLAY_SAMPLES } from '../modules/georadar/demo/replay-fixture';
 import { BudgetService } from './budget.service';
 import { hashJson, IdempotencyService } from './idempotency.service';
 import { lockOperation, OperationEventsService } from './operation-events.service';
@@ -35,9 +34,22 @@ export class OperationsService {
         throw new BadRequestException('The domain is outside the GeoRadar demo allowlist');
       }
 
-      const brand = await tx.brand.create({ data: { ...ALLOWLISTED_BRAND, workspaceId } });
+      const canonicalHost = new URL(ALLOWLISTED_BRAND.domainUrl).hostname;
+      const [brand] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO "Brand" ("id", "workspaceId", "name", "domainUrl", "homeUrl", "canonicalHost", "verticalFr", "aliases", "createdAt")
+        VALUES (gen_random_uuid()::text, ${workspaceId}, ${ALLOWLISTED_BRAND.name}, ${ALLOWLISTED_BRAND.domainUrl}, ${ALLOWLISTED_BRAND.domainUrl}, ${canonicalHost}, ${ALLOWLISTED_BRAND.verticalFr}, ARRAY[]::text[], NOW())
+        ON CONFLICT ("workspaceId", "canonicalHost")
+        DO UPDATE SET "canonicalHost" = EXCLUDED."canonicalHost"
+        RETURNING "id"
+      `;
       const scan = await tx.scanRun.create({
-        data: { workspaceId, brandId: brand.id, status: 'QUEUED' },
+        data: {
+          workspaceId, brandId: brand.id, status: 'QUEUED', source: 'REPLAY',
+          comparisonSnapshot: {
+            primary: { ...ALLOWLISTED_BRAND, id: brand.id, canonicalHost, homeUrl: ALLOWLISTED_BRAND.domainUrl, aliases: [] },
+            competitors: [],
+          },
+        },
       });
       const attempt = await this.budget.reserveBudget(tx, {
         workspaceId,
@@ -73,15 +85,15 @@ export class OperationsService {
     const terminalEvent = await prisma.$transaction(async (tx) => {
       const operation = await lockOperation(tx, workspaceId, operationId);
       if (operation.status !== 'QUEUED') return;
+      await tx.scanRun.findUniqueOrThrow({
+        where: { id: operationId, workspaceId, source: 'REPLAY' }, select: { id: true },
+      });
       const where = { workspaceId_operationId_step_inputHash: { workspaceId, operationId, step, inputHash } };
       const jobStep = await tx.jobStep.findUniqueOrThrow({ where });
       if (jobStep.state !== 'PENDING') return;
 
       await this.events.appendEvent(tx, workspaceId, operationId, 'started', { status: 'RUNNING' });
       const facts = extractVisiblePageFacts(BUNDLED_PAGE_HTML, ALLOWLISTED_BRAND.domainUrl);
-      const graph = await runJsonLdSuggestionGraph({
-        facts, brandName: ALLOWLISTED_BRAND.name, verticalFr: ALLOWLISTED_BRAND.verticalFr, fixtureOnly: true,
-      });
       const samples = promptsFr.map((promptFr, index) => ({
         ...DATED_REPLAY_SAMPLES[index % DATED_REPLAY_SAMPLES.length], promptFr,
       }));
@@ -90,11 +102,16 @@ export class OperationsService {
       await tx.scanRun.update({
         where: { id: operationId, workspaceId },
         data: {
-          status: 'COMPLETED',
+          status: 'COMPLETE',
+          startedAt: new Date(),
+          finishedAt: new Date(),
           mentionRatePercent: metrics.mentionRatePercent,
           mentions: {
             create: samples.map((sample) => ({
               promptFr: sample.promptFr,
+              promptText: sample.promptFr,
+              requestedModel: sample.model,
+              groundingStatus: sample.status === 'ok' && sample.groundedSearch ? 'GROUNDED' : 'MISSING',
               engine: sample.engine,
               model: sample.model,
               groundedSearch: sample.groundedSearch,
@@ -104,14 +121,8 @@ export class OperationsService {
               sampledAt: new Date(sample.sampledAtIso),
             })),
           },
-          siteAudit: {
-            create: {
-              hasJsonLd: facts.existingJsonLd.length > 0,
-              hasLlmsTxt: false,
-              patchSnippet: JSON.stringify({
-                proposedJsonLd: graph.proposedJsonLd, validation: graph.validation,
-              }),
-            },
+          siteAudits: {
+            create: { hasJsonLd: facts.existingJsonLd.length > 0, hasLlmsTxt: false },
           },
         },
       });
@@ -120,7 +131,7 @@ export class OperationsService {
       });
       await this.closeFixtureAttempt(tx, workspaceId, operationId);
       return this.events.appendEvent(tx, workspaceId, operationId, 'completed', {
-        status: 'COMPLETED', actualMicroEur: '0', mentionRatePercent: metrics.mentionRatePercent,
+        status: 'COMPLETE', actualMicroEur: '0', mentionRatePercent: metrics.mentionRatePercent,
       });
     });
     await terminalEvent?.publishAfterCommit();
@@ -134,7 +145,7 @@ export class OperationsService {
         where: { workspaceId_operationId_step_inputHash: { workspaceId, operationId, step, inputHash } },
         data: { state: 'FAILED', attempts },
       });
-      await tx.scanRun.update({ where: { id: operationId, workspaceId }, data: { status: 'FAILED' } });
+      await tx.scanRun.update({ where: { id: operationId, workspaceId, source: 'REPLAY' }, data: { status: 'FAILED', finishedAt: new Date(), failureCode: 'WORKER_ERROR' } });
       await this.closeFixtureAttempt(tx, workspaceId, operationId);
       return this.events.appendEvent(tx, workspaceId, operationId, 'failed', { status: 'FAILED' });
     });

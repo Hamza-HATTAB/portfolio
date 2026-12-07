@@ -1,5 +1,8 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
+import { GeoCrawlerService } from '../modules/georadar/crawler.service';
+import { GroundedProvider } from '../modules/georadar/grounded-provider';
+import { LiveGeoScanService } from '../modules/georadar/live-scan.service';
 import { BudgetService } from './budget.service';
 import { EventsController } from './events.controller';
 import { IdempotencyService } from './idempotency.service';
@@ -14,8 +17,8 @@ import { OutboxDispatcherService } from './outbox-dispatcher.service';
   controllers: [EventsController, OperationsController],
   providers: [
     BudgetService, IdempotencyService, JobWorkerService, OperationEventsService,
-    OperationsService, OutboxDispatcherService,
+    OperationsService, OutboxDispatcherService, GeoCrawlerService, GroundedProvider, LiveGeoScanService,
   ],
-  exports: [JobWorkerService],
+  exports: [JobWorkerService, LiveGeoScanService, OperationEventsService],
 })
 export class JobsModule {}

@@ -1,430 +1,287 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { distinctUntilChanged, exhaustMap, filter, takeWhile, timer } from 'rxjs';
-import {
-  CreateGeoScanInput,
-  computeMentionMetrics,
-  extractVisiblePageFacts,
-} from '@portfolio/contracts';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import type { z } from 'zod';
+import { Prisma } from '../../generated/prisma/client';
+import { hashJson } from '../../jobs/idempotency.service';
 import { prisma } from '../../lib/prisma';
-import { RedisService } from '../../lib/redis.service';
-import { LEGACY_WORKSPACE_ID } from '../../lib/workspace';
+import { geoCanonicalHost, parseGeoUrl } from './crawler.service';
 import {
-  ALLOWLISTED_BRAND,
-  BUNDLED_PAGE_HTML,
-  BUNDLED_ROBOTS_TXT,
-  DATED_REPLAY_SAMPLES,
-  FIXED_PROMPTS_FR,
-} from './georadar.fixtures';
-import { runJsonLdSuggestionGraph } from './georadar.graph';
-import { GeoRadarQueue } from './georadar.queue';
+  assignPromptIds, comparisonSnapshotSchema, storedPromptsSchema,
+  type brandInputSchema, type brandUpdateSchema, type revisionInputSchema,
+} from './georadar.schemas';
+import { scoreComparison, type ScoredSample } from './mention-metrics';
 
-export interface GeoScanProgressEvent {
-  scanId: string;
-  step: string;
-  progress: number;
-  detail: string;
+const scanOrder = [{ createdAt: 'desc' }, { id: 'desc' }] as const;
+const sampleOrder = [{ sampledAt: 'asc' }, { id: 'asc' }] as const;
+
+export async function lockActiveBrand(tx: Prisma.TransactionClient, workspaceId: string, id: string) {
+  const [row] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "Brand"
+    WHERE "workspaceId" = ${workspaceId} AND id = ${id} AND "archivedAt" IS NULL
+    FOR UPDATE
+  `;
+  if (!row) throw new NotFoundException('Active brand was not found');
+}
+
+function homeFields(homeUrl: string) {
+  try {
+    const url = parseGeoUrl(homeUrl);
+    return { canonicalHost: geoCanonicalHost(url), homeUrl: url.href, domainUrl: url.href };
+  } catch {
+    throw new BadRequestException('homeUrl must be a public HTTPS URL on port 443');
+  }
+}
+
+function isBrandConflict(error: unknown) {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
+
+function asScored(samples: Array<{ status: string; citedUrls: string[]; brandMatches: ScoredSample['brandMatches'] }>) {
+  return samples.map((sample): ScoredSample => ({
+    status: sample.status as ScoredSample['status'],
+    citedUrls: sample.citedUrls,
+    brandMatches: sample.brandMatches,
+  }));
+}
+
+function markdownInline(value: string) {
+  return value.replace(/[\r\n\u2028\u2029]+/g, ' ')
+    .replace(/[\\`*_{}\[\]<>()#!|&~]/g, '\\$&');
 }
 
 @Injectable()
 export class GeoRadarService {
-  private readonly logger = new Logger(GeoRadarService.name);
-  private readonly progress = new Map<string, GeoScanProgressEvent>();
-  private replaySeed?: Promise<void>;
-
-  constructor(
-    private readonly geoRadarQueue: GeoRadarQueue,
-    private readonly redis: RedisService,
-  ) {}
-
-  startWorker() {
-    this.geoRadarQueue.startWorker((payload) => this.executeScanPipeline(
-      payload.scanId, payload.brandName, payload.domainUrl, payload.verticalFr, payload.promptsFr,
-    ));
+  listBrands(workspaceId: string) {
+    return prisma.brand.findMany({ where: { workspaceId, archivedAt: null }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
   }
 
-  private ensureReplay() {
-    this.replaySeed ??= this.ensureSeededReplay().catch((error) => {
-      this.replaySeed = undefined;
-      throw error;
+  async getBrand(workspaceId: string, id: string) {
+    const brand = await prisma.brand.findUnique({
+      where: { id, workspaceId },
+      include: {
+        competitors: {
+          where: { competitorBrand: { archivedAt: null } },
+          orderBy: { competitorBrandId: 'asc' },
+          include: { competitorBrand: true },
+        },
+      },
     });
-    return this.replaySeed;
+    if (!brand) throw new NotFoundException('Brand was not found');
+    return brand;
   }
 
-  getFixtureOverview() {
-    const facts = extractVisiblePageFacts(
-      BUNDLED_PAGE_HTML,
-      ALLOWLISTED_BRAND.domainUrl,
-      BUNDLED_ROBOTS_TXT,
-    );
+  async createBrand(workspaceId: string, input: z.infer<typeof brandInputSchema>) {
+    try {
+      return await prisma.brand.create({
+        data: { ...input, ...homeFields(input.homeUrl), aliases: [...new Set(input.aliases)], workspaceId },
+      });
+    } catch (error) {
+      if (isBrandConflict(error)) throw new ConflictException('A brand with this canonical host already exists');
+      throw error;
+    }
+  }
+
+  async updateBrand(workspaceId: string, id: string, input: z.infer<typeof brandUpdateSchema>) {
+    const { homeUrl, aliases, ...changes } = input;
+    try {
+      return await prisma.$transaction(async (tx) => {
+        await lockActiveBrand(tx, workspaceId, id);
+        return tx.brand.update({
+          where: { id, workspaceId },
+          data: {
+            ...changes, ...(homeUrl && homeFields(homeUrl)), aliases: aliases && [...new Set(aliases)],
+          },
+        });
+      });
+    } catch (error) {
+      if (isBrandConflict(error)) throw new ConflictException('A brand with this canonical host already exists');
+      throw error;
+    }
+  }
+
+  async archiveBrand(workspaceId: string, id: string) {
+    await prisma.$transaction(async (tx) => {
+      await lockActiveBrand(tx, workspaceId, id);
+      const archivedAt = new Date();
+      await tx.brand.update({ where: { id, workspaceId }, data: { archivedAt } });
+      await tx.promptSet.updateMany({ where: { workspaceId, brandId: id, archivedAt: null }, data: { archivedAt } });
+    });
+  }
+
+  replaceCompetitors(workspaceId: string, brandId: string, competitorBrandIds: string[]) {
+    if (competitorBrandIds.includes(brandId)) throw new BadRequestException('A brand cannot compete with itself');
+    return prisma.$transaction(async (tx) => {
+      await lockActiveBrand(tx, workspaceId, brandId);
+      const competitors = await tx.brand.findMany({
+        where: { workspaceId, id: { in: competitorBrandIds }, archivedAt: null }, orderBy: { id: 'asc' },
+      });
+      if (competitors.length !== competitorBrandIds.length) throw new NotFoundException('Competitor brand was not found');
+      await tx.brandCompetitor.deleteMany({ where: { workspaceId, brandId } });
+      if (competitors.length) {
+        await tx.brandCompetitor.createMany({
+          data: competitors.map(({ id }) => ({ workspaceId, brandId, competitorBrandId: id })),
+        });
+      }
+      return { brandId, competitorBrandIds: competitors.map(({ id }) => id) };
+    });
+  }
+
+  async listPromptSets(workspaceId: string, brandId: string) {
+    await this.requireBrand(workspaceId, brandId);
+    return prisma.promptSet.findMany({
+      where: { workspaceId, brandId },
+      include: { revisions: { orderBy: { number: 'desc' } } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  createPromptSet(workspaceId: string, brandId: string, name: string) {
+    return prisma.$transaction(async (tx) => {
+      await lockActiveBrand(tx, workspaceId, brandId);
+      return tx.promptSet.create({ data: { workspaceId, brandId, name } });
+    });
+  }
+
+  createRevision(workspaceId: string, promptSetId: string, createdById: string, input: z.infer<typeof revisionInputSchema>) {
+    return prisma.$transaction(async (tx) => {
+      const set = await tx.promptSet.findUnique({ where: { id: promptSetId, workspaceId, archivedAt: null } });
+      if (!set) throw new NotFoundException('Active prompt set was not found');
+      await lockActiveBrand(tx, workspaceId, set.brandId);
+      const latest = await tx.promptRevision.findFirst({
+        where: { workspaceId, promptSetId }, orderBy: { number: 'desc' },
+      });
+      const prompts = assignPromptIds(input, latest ? storedPromptsSchema.parse(latest.prompts) : []);
+      if (new Set(prompts.map(({ id }) => id)).size !== prompts.length) {
+        throw new BadRequestException('Prompt IDs must be distinct');
+      }
+      return tx.promptRevision.create({
+        data: { workspaceId, promptSetId, createdById, number: (latest?.number ?? 0) + 1, prompts },
+      });
+    });
+  }
+
+  async listScans(workspaceId: string, brandId: string) {
+    await this.requireBrand(workspaceId, brandId);
+    return prisma.scanRun.findMany({ where: { workspaceId, brandId }, orderBy: [...scanOrder] });
+  }
+
+  async getScan(workspaceId: string, id: string) {
+    const run = await prisma.scanRun.findUnique({
+      where: { workspaceId, id },
+      include: {
+        pages: { orderBy: { fetchedAt: 'asc' } },
+        mentions: { select: { status: true, citedUrls: true, brandMatches: true } },
+      },
+    });
+    if (!run) throw new NotFoundException('Scan was not found');
+    const { mentions, ...scan } = run;
+    const snapshot = comparisonSnapshotSchema.safeParse(scan.comparisonSnapshot);
     return {
-      allowlistedBrand: ALLOWLISTED_BRAND,
-      fixedPromptsFr: FIXED_PROMPTS_FR,
-      visiblePageFacts: facts,
+      ...scan,
+      metrics: scan.source === 'LIVE' && snapshot.success
+        ? scoreComparison([snapshot.data.primary, ...snapshot.data.competitors], asScored(mentions)) : null,
     };
   }
 
-  async listScans() {
-    await this.ensureReplay();
+  async listSamples(workspaceId: string, scanRunId: string) {
+    await this.requireScan(workspaceId, scanRunId);
+    const rows = await prisma.engineMention.findMany({
+      where: { workspaceId, scanRunId },
+      include: { citations: { orderBy: { ordinal: 'asc' } }, brandMatches: { orderBy: { brandId: 'asc' } } },
+      orderBy: [...sampleOrder],
+    });
+    return rows.map((row) => ({ ...row, costMicroEur: row.costMicroEur?.toString() ?? null }));
+  }
+
+  async getPatch(workspaceId: string, scanRunId: string, id: string) {
+    const page = await prisma.pageSnapshot.findUnique({
+      where: { id_workspaceId_scanRunId: { id, workspaceId, scanRunId } },
+      include: { siteAudits: true },
+    });
+    if (!page) throw new NotFoundException('Page snapshot was not found');
+    const audit = page.siteAudits[0];
+    if (!audit) throw new NotFoundException('Page audit was not found');
+    const { operations, evidenceMap, patchSnippet: _legacy, ...metadata } = audit;
+    return {
+      ...metadata,
+      exportable: audit.status === 'VALID',
+      ...(audit.status === 'VALID' ? { operations, evidenceMap } : {}),
+    };
+  }
+
+  async report(workspaceId: string, id: string) {
+    const scan = await this.getScan(workspaceId, id);
+    const snapshot = comparisonSnapshotSchema.safeParse(scan.comparisonSnapshot);
+    const name = snapshot.success ? snapshot.data.primary.name : scan.brandId;
+    const samples = await this.listSamples(workspaceId, id);
+    const audits = await prisma.siteAudit.findMany({
+      where: { workspaceId, scanRunId: id, status: 'VALID', pageSnapshotId: { not: null } },
+      orderBy: { pageSnapshotId: 'asc' },
+    });
+    return [
+      `# GeoRadar FR — ${markdownInline(name)}`,
+      '',
+      `- Source · ${scan.source}`,
+      `- État · ${scan.status}`,
+      `- Taux de mention · ${scan.mentionRatePercent === null ? 'Aucune réponse exploitable' : `${scan.mentionRatePercent} %`}`,
+      '',
+      '## Réponses',
+      ...samples.map((sample) =>
+        `- ${markdownInline(sample.promptText ?? sample.promptFr)} · ${markdownInline(sample.status)}`),
+      '',
+      '## Pages',
+      ...scan.pages.map((page) => `- ${markdownInline(page.finalUrl ?? page.requestedUrl)} · ${page.fetchStatus}`),
+      '',
+      ...audits.flatMap((audit) => [
+        `## Patch JSON-LD · ${audit.pageSnapshotId}`,
+        '~~~json', JSON.stringify(audit.operations, null, 2).replace(/~/g, '\\u007e'), '~~~', '',
+      ]),
+    ].join('\n');
+  }
+
+  async trends(workspaceId: string, brandId: string, promptRevisionId?: string) {
+    await this.requireBrand(workspaceId, brandId);
+    if (promptRevisionId && !await prisma.promptRevision.findFirst({
+      where: { id: promptRevisionId, workspaceId, promptSet: { brandId } }, select: { id: true },
+    })) throw new NotFoundException('Prompt revision was not found');
+
     const scans = await prisma.scanRun.findMany({
-      where: { workspaceId: LEGACY_WORKSPACE_ID },
-      include: {
-        brand: true,
-        mentions: true,
-        siteAudit: true,
+      where: {
+        workspaceId, brandId, source: 'LIVE', ...(promptRevisionId && { promptRevisionId }),
+        status: { in: ['COMPLETE', 'PARTIAL', 'FAILED', 'CANCELLED'] },
       },
-      orderBy: { createdAt: 'desc' },
-      take: 10,
-    });
-
-    return scans.map((scan) => {
-      const metrics = computeMentionMetrics(
-        scan.mentions.map((m) => ({
-          status: m.status === 'ok' ? 'ok' : 'provider_error',
-          brandMentioned: m.brandMentioned,
-          citedUrls: m.citedUrls,
-        })),
-      );
-      return {
-        ...scan,
-        metrics,
-        visiblePageFacts: extractVisiblePageFacts(
-          BUNDLED_PAGE_HTML,
-          scan.brand.domainUrl,
-          BUNDLED_ROBOTS_TXT,
-        ),
-      };
-    });
-  }
-
-  async getTrends() {
-    await this.ensureReplay();
-    const runs = await prisma.scanRun.findMany({
-      where: { workspaceId: LEGACY_WORKSPACE_ID },
-      include: { mentions: true },
-      orderBy: { createdAt: 'asc' },
-      take: 20,
-    });
-    return runs.map((r) => {
-      const okCount = r.mentions.filter((m) => m.status === 'ok').length;
-      const hitCount = r.mentions.filter((m) => m.status === 'ok' && m.brandMentioned).length;
-      return {
-        scanId: r.id,
-        createdAt: r.createdAt.toISOString(),
-        mentionRatePercent: r.mentionRatePercent,
-        brandHits: hitCount,
-        successful: okCount,
-        attempted: r.mentions.length,
-      };
-    });
-  }
-
-  async exportMarkdownReport(scanId: string): Promise<string> {
-    const scan = await prisma.scanRun.findUnique({
-      where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID },
-      include: { brand: true, mentions: true, siteAudit: true },
-    });
-    if (!scan) {
-      throw new BadRequestException(`Scan ${scanId} not found`);
-    }
-    const lines = [
-      `# GeoRadar FR — Audit Report (${scan.brand.name})`,
-      `- **Domain:** ${scan.brand.domainUrl}`,
-      `- **Vertical:** ${scan.brand.verticalFr}`,
-      `- **Date:** ${scan.createdAt.toISOString()}`,
-      `- **Mention Rate:** ${scan.mentionRatePercent}%`,
-      '',
-      '## Prompt Matrix',
-      ...scan.mentions.map(
-        (m, i) =>
-          `${i + 1}. **${m.promptFr}** — ${m.engine}/${m.model} (${m.groundedSearch ? 'Grounded' : 'Standard'}) -> **${m.status === 'ok' ? (m.brandMentioned ? 'HIT' : 'NO MENTION') : 'PROVIDER ERROR'}**`,
-      ),
-      '',
-      '## Proposed JSON-LD',
-      '```json',
-      scan.siteAudit?.patchSnippet ?? '{}',
-      '```',
-    ];
-    return lines.join('\n');
-  }
-
-  subscribeToScan(scanId: string) {
-    return timer(0, 1500).pipe(
-      exhaustMap(async () => {
-        const scan = await prisma.scanRun.findUnique({
-          where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID },
-          select: { status: true },
-        });
-        if (!scan) throw new NotFoundException('Scan was not found');
-
-        const local = this.progress.get(scanId);
-        const cached = await this.redis.readyClient?.get(`georadar:progress:${scanId}`).catch(() => null);
-        const latest = local ?? (cached ? JSON.parse(cached) as GeoScanProgressEvent : null);
-        if (scan.status === 'RUNNING' || scan.status === 'QUEUED') return latest?.progress === 100 ? null : latest;
-        if (latest?.progress === 100) return latest;
-        return scan.status === 'COMPLETED'
-          ? { scanId, step: 'done', progress: 100, detail: 'Scan complete' }
-          : { scanId, step: 'error', progress: 100, detail: 'Scan failed' };
-      }),
-      filter((event): event is GeoScanProgressEvent => event !== null),
-      distinctUntilChanged((previous, next) => previous.step === next.step),
-      takeWhile((event) => event.progress < 100, true),
-    );
-  }
-
-  private emit(scanId: string, step: string, progress: number, detail: string) {
-    const event = { scanId, step, progress, detail };
-    if (progress === 100) this.progress.delete(scanId);
-    else this.progress.set(scanId, event);
-    void this.redis.readyClient?.set(
-      `georadar:progress:${scanId}`, JSON.stringify(event), 'EX', 600,
-    ).catch(() => undefined);
-  }
-
-  async createAndRunScan(input: CreateGeoScanInput) {
-    // Allowlist check: prevent arbitrary outbound SSRF/unbounded scraping
-    const normalizedInputHost = new URL(input.domainUrl).hostname.replace(/^www\./, '');
-    const allowlistedHost = new URL(ALLOWLISTED_BRAND.domainUrl).hostname.replace(/^www\./, '');
-    if (normalizedInputHost !== allowlistedHost) {
-      throw new BadRequestException(
-        `Domain not in demo allowlist. Only ${ALLOWLISTED_BRAND.domainUrl} is permitted.`,
-      );
-    }
-
-    // Daily Redis scan cap (protects free-tier LLM & Neon quotas)
-    const redis = this.redis.readyClient;
-    if (redis) {
-      const dayKey = `georadar:daily:${new Date().toISOString().slice(0, 10)}`;
-      const count = await redis.incr(dayKey);
-      if (count === 1) {
-        await redis.expire(dayKey, 86400);
-      }
-      if (count > 25) {
-        throw new BadRequestException('Daily demo scan quota (25) reached.');
-      }
-    }
-
-    await this.ensureReplay();
-    let brand = await prisma.brand.findFirst({
-      where: { workspaceId: LEGACY_WORKSPACE_ID, domainUrl: ALLOWLISTED_BRAND.domainUrl },
-    });
-    if (!brand) {
-      brand = await prisma.brand.create({ data: { ...ALLOWLISTED_BRAND, workspaceId: LEGACY_WORKSPACE_ID } });
-    }
-
-    const scan = await prisma.scanRun.create({
-      data: {
-        workspaceId: LEGACY_WORKSPACE_ID,
-        brandId: brand.id,
-        status: 'RUNNING',
-        mentionRatePercent: 0,
+      select: {
+        id: true, createdAt: true, status: true, promptRevisionId: true, comparisonSnapshot: true,
+        mentions: { select: { status: true, citedUrls: true, brandMatches: true } },
       },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
-
-    const enqueued = await this.geoRadarQueue.enqueueScan({
-      scanId: scan.id,
-      brandName: brand.name,
-      domainUrl: brand.domainUrl,
-      verticalFr: brand.verticalFr,
-      promptsFr: input.promptsFr,
-    });
-    if (!enqueued) {
-      // Fallback to in-process execution if Redis queue is unavailable
-      void this.executeScanPipeline(
-        scan.id,
-        brand.name,
-        brand.domainUrl,
-        brand.verticalFr,
-        input.promptsFr,
-      ).catch((error: Error) => this.logger.error('Could not finish the GeoRadar scan', error.stack));
+    const series = new Map<string, {
+      promptRevisionId: string;
+      comparisonSnapshot: z.infer<typeof comparisonSnapshotSchema>;
+      points: Array<{ scanId: string; createdAt: Date; status: string; metrics: ReturnType<typeof scoreComparison> }>;
+    }>();
+    for (const scan of scans) {
+      const snapshot = comparisonSnapshotSchema.safeParse(scan.comparisonSnapshot);
+      if (!snapshot.success || !scan.promptRevisionId) continue;
+      const key = hashJson([scan.promptRevisionId, scan.comparisonSnapshot as Prisma.InputJsonValue]);
+      const group = series.get(key) ?? { promptRevisionId: scan.promptRevisionId, comparisonSnapshot: snapshot.data, points: [] };
+      group.points.push({
+        scanId: scan.id, createdAt: scan.createdAt, status: scan.status,
+        metrics: scoreComparison([snapshot.data.primary, ...snapshot.data.competitors], asScored(scan.mentions)),
+      });
+      series.set(key, group);
     }
-
-    return { scanId: scan.id, status: 'RUNNING' };
+    return { brandId, series: [...series.values()] };
   }
 
-  private async executeScanPipeline(
-    scanId: string,
-    brandName: string,
-    domainUrl: string,
-    verticalFr: string,
-    promptsFr: string[],
-  ) {
-    const scan = await prisma.scanRun.findUnique({
-      where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID },
-      select: { status: true },
-    });
-    if (scan?.status !== 'RUNNING') return;
-
-    try {
-      this.emit(scanId, 'facts', 20, 'Extracting visible HTML facts & AI crawler rules');
-      const facts = extractVisiblePageFacts(BUNDLED_PAGE_HTML, domainUrl, BUNDLED_ROBOTS_TXT);
-
-      this.emit(scanId, 'prompts', 50, `Evaluating ${promptsFr.length} French prompts via Gemini Search Grounding`);
-      const samples = await Promise.all(
-        promptsFr.map(async (promptFr, idx) => {
-          const fixture = DATED_REPLAY_SAMPLES[idx % DATED_REPLAY_SAMPLES.length];
-          const live = await this.runLiveGroundedPrompt(promptFr, brandName);
-          if (live) return live;
-          return {
-            ...fixture,
-            promptFr,
-            sampledAtIso: new Date().toISOString(),
-          };
-        }),
-      );
-
-      const metrics = computeMentionMetrics(samples);
-
-      this.emit(scanId, 'langgraph', 80, 'Running LangGraph.js JSON-LD synthesis & evidence validation');
-      const graphOut = await runJsonLdSuggestionGraph({
-        facts,
-        brandName,
-        verticalFr,
-      });
-
-      const siteAudit = {
-        hasJsonLd: facts.existingJsonLd.length > 0,
-        hasLlmsTxt: false,
-        patchSnippet: JSON.stringify({
-          proposedJsonLd: graphOut.proposedJsonLd,
-          validation: graphOut.validation,
-        }),
-      };
-      await prisma.scanRun.update({
-        where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID },
-        data: {
-          status: 'COMPLETED',
-          mentionRatePercent: metrics.mentionRatePercent,
-          mentions: {
-            deleteMany: {},
-            create: samples.map((s) => ({
-              promptFr: s.promptFr,
-              engine: s.engine,
-              model: s.model,
-              groundedSearch: s.groundedSearch,
-              brandMentioned: s.brandMentioned,
-              citedUrls: s.citedUrls,
-              status: s.status,
-              sampledAt: new Date(s.sampledAtIso),
-            })),
-          },
-          siteAudit: { upsert: { create: siteAudit, update: siteAudit } },
-        },
-      });
-
-      this.emit(scanId, 'done', 100, `Completed: ${metrics.brandHits}/${metrics.successful} mentions`);
-    } catch (err) {
-      this.progress.delete(scanId);
-      await prisma.scanRun.updateMany({
-        where: { id: scanId, workspaceId: LEGACY_WORKSPACE_ID, status: 'RUNNING' },
-        data: { status: 'FAILED' },
-      });
-      this.emit(scanId, 'error', 100, (err as Error).message);
+  private async requireBrand(workspaceId: string, id: string) {
+    if (!await prisma.brand.findUnique({ where: { workspaceId, id }, select: { id: true } })) {
+      throw new NotFoundException('Brand was not found');
     }
   }
 
-  private async runLiveGroundedPrompt(promptFr: string, brandName: string) {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey || process.env.DEMO_MODE === 'fixture') {
-      return null;
+  private async requireScan(workspaceId: string, id: string) {
+    if (!await prisma.scanRun.findUnique({ where: { workspaceId, id }, select: { id: true } })) {
+      throw new NotFoundException('Scan was not found');
     }
-
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: promptFr }] }],
-            tools: [{ google_search: {} }],
-          }),
-          signal: AbortSignal.timeout(8000),
-        },
-      );
-
-      if (!res.ok) {
-        // Quota exhaustion (429) or upstream error falls back cleanly to dated replay
-        return null;
-      }
-
-      const json = (await res.json()) as {
-        candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
-          groundingMetadata?: {
-            groundingChunks?: Array<{ web?: { uri?: string } }>;
-          };
-        }>;
-      };
-
-      const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-      const chunks = json.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-      const citedUrls = chunks
-        .map((c) => c.web?.uri)
-        .filter((u): u is string => typeof u === 'string' && u.startsWith('http'));
-
-      return {
-        promptFr,
-        engine: 'gemini' as const,
-        model: 'gemini-3.5-flash-lite',
-        groundedSearch: true,
-        sampledAtIso: new Date().toISOString(),
-        brandMentioned: text.toLowerCase().includes(brandName.toLowerCase()),
-        citedUrls,
-        status: 'ok' as const,
-        tokensUsed: Math.ceil(text.length / 4),
-        estimatedCostMicroEur: 110,
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  private async ensureSeededReplay() {
-    const existingCount = await prisma.scanRun.count({ where: { workspaceId: LEGACY_WORKSPACE_ID } });
-    if (existingCount > 0) return;
-
-    const brand = await prisma.brand.create({ data: { ...ALLOWLISTED_BRAND, workspaceId: LEGACY_WORKSPACE_ID } });
-    const facts = extractVisiblePageFacts(
-      BUNDLED_PAGE_HTML,
-      brand.domainUrl,
-      BUNDLED_ROBOTS_TXT,
-    );
-    const metrics = computeMentionMetrics(DATED_REPLAY_SAMPLES);
-    const graphOut = await runJsonLdSuggestionGraph({
-      facts,
-      brandName: brand.name,
-      verticalFr: brand.verticalFr,
-    });
-
-    await prisma.scanRun.create({
-      data: {
-        workspaceId: LEGACY_WORKSPACE_ID,
-        brandId: brand.id,
-        status: 'COMPLETED',
-        mentionRatePercent: metrics.mentionRatePercent,
-        mentions: {
-          create: DATED_REPLAY_SAMPLES.map((s) => ({
-            promptFr: s.promptFr,
-            engine: s.engine,
-            model: s.model,
-            groundedSearch: s.groundedSearch,
-            brandMentioned: s.brandMentioned,
-            citedUrls: s.citedUrls,
-            status: s.status,
-            sampledAt: new Date(s.sampledAtIso),
-          })),
-        },
-        siteAudit: {
-          create: {
-            hasJsonLd: facts.existingJsonLd.length > 0,
-            hasLlmsTxt: false,
-            patchSnippet: JSON.stringify({
-              proposedJsonLd: graphOut.proposedJsonLd,
-              validation: graphOut.validation,
-            }),
-          },
-        },
-      },
-    });
   }
 }

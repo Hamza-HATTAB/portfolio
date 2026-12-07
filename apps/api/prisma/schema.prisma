@@ -161,30 +161,129 @@ model AuditEvent {
 // ============================================================================
 // 2. GeoRadar FR
 // ============================================================================
+enum GeoScanSource {
+  LIVE
+  REPLAY
+  LEGACY_UNKNOWN
+}
+
+enum GeoScanStatus {
+  QUEUED
+  RUNNING
+  COMPLETE
+  PARTIAL
+  FAILED
+  CANCELLED
+}
+
+enum GeoGroundingStatus {
+  GROUNDED
+  UNGROUNDED
+  MISSING
+}
+
+enum GeoFetchStatus {
+  OK
+  NOT_FOUND
+  BLOCKED_SSRF
+  BLOCKED_ROBOTS
+  TIMEOUT
+  UNSUPPORTED_CONTENT
+  TOO_LARGE
+  REDIRECT_LIMIT
+  HTTP_ERROR
+  NETWORK_ERROR
+}
+
+enum GeoAuditStatus {
+  VALID
+  NO_CHANGE
+  NEEDS_REVIEW
+  FAILED
+}
+
 model Brand {
-  id          String    @id @default(uuid())
-  workspaceId String
-  name        String
-  domainUrl   String
-  verticalFr  String
-  createdAt   DateTime  @default(now())
-  scans       ScanRun[]
-  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  id            String             @id @default(uuid())
+  workspaceId   String
+  name          String
+  domainUrl     String
+  canonicalHost String
+  homeUrl       String
+  aliases       String[]           @default([])
+  verticalFr    String
+  archivedAt    DateTime?
+  createdAt     DateTime           @default(now())
+  scans         ScanRun[]
+  competitors   BrandCompetitor[]  @relation("PrimaryBrand")
+  competitorOf  BrandCompetitor[]  @relation("CompetitorBrand")
+  promptSets    PromptSet[]
+  sampleMatches SampleBrandMatch[]
+  workspace     Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
 
   @@unique([id, workspaceId])
+  @@unique([workspaceId, canonicalHost])
   @@index([workspaceId])
+}
+
+model BrandCompetitor {
+  id                String @id @default(uuid())
+  workspaceId       String
+  brandId           String
+  competitorBrandId String
+  brand             Brand  @relation("PrimaryBrand", fields: [brandId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  competitorBrand   Brand  @relation("CompetitorBrand", fields: [competitorBrandId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+
+  @@unique([workspaceId, brandId, competitorBrandId])
+  @@index([workspaceId, competitorBrandId])
+}
+
+model PromptSet {
+  id          String           @id @default(uuid())
+  workspaceId String
+  brandId     String
+  name        String
+  archivedAt  DateTime?
+  createdAt   DateTime         @default(now())
+  brand       Brand            @relation(fields: [brandId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  revisions   PromptRevision[]
+
+  @@unique([id, workspaceId])
+  @@index([workspaceId, brandId])
+}
+
+model PromptRevision {
+  id          String    @id @default(uuid())
+  workspaceId String
+  promptSetId String
+  number      Int
+  prompts     Json
+  createdById String
+  createdAt   DateTime  @default(now())
+  promptSet   PromptSet @relation(fields: [promptSetId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+  scans       ScanRun[]
+
+  @@unique([id, workspaceId])
+  @@unique([workspaceId, promptSetId, number])
 }
 
 model ScanRun {
   id                 String          @id @default(uuid())
   workspaceId        String
   brandId            String
-  status             String          @default("COMPLETED")
-  mentionRatePercent Float           @default(0)
+  promptRevisionId   String?
+  source             GeoScanSource   @default(LEGACY_UNKNOWN)
+  status             GeoScanStatus   @default(QUEUED)
+  mentionRatePercent Float?
+  comparisonSnapshot Json?
   createdAt          DateTime        @default(now())
+  startedAt          DateTime?
+  finishedAt         DateTime?
+  failureCode        String?
   brand              Brand           @relation(fields: [brandId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  promptRevision     PromptRevision? @relation(fields: [promptRevisionId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
   mentions           EngineMention[]
-  siteAudit          SiteAudit?
+  siteAudits         SiteAudit[]
+  pages              PageSnapshot[]
   workspace          Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
 
   jobSteps         JobStep[]
@@ -193,29 +292,109 @@ model ScanRun {
 
   @@unique([id, workspaceId])
   @@index([workspaceId])
+  @@index([workspaceId, brandId, createdAt, id])
+}
+
+model PageSnapshot {
+  id             String         @id @default(uuid())
+  workspaceId    String
+  scanRunId      String
+  requestedUrl   String
+  finalUrl       String?
+  httpStatus     Int?
+  fetchStatus    GeoFetchStatus
+  fetchedAt      DateTime
+  contentSha256  String?
+  robotsDecision Json
+  facts          Json
+  existingJsonLd Json
+  parseIssues    Json
+  scanRun        ScanRun        @relation(fields: [scanRunId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  siteAudits     SiteAudit[]
+
+  @@unique([id, workspaceId, scanRunId])
+  @@unique([workspaceId, scanRunId, requestedUrl])
 }
 
 model EngineMention {
-  id             String   @id @default(uuid())
-  scanRunId      String
-  promptFr       String
-  engine         String
-  model          String
-  groundedSearch Boolean  @default(false)
-  brandMentioned Boolean
-  citedUrls      String[]
-  status         String
-  sampledAt      DateTime @default(now())
-  scanRun        ScanRun  @relation(fields: [scanRunId], references: [id], onDelete: Cascade)
+  id              String             @id @default(uuid())
+  workspaceId     String
+  scanRunId       String
+  promptId        String?
+  promptText      String?
+  requestedModel  String?
+  answerText      String?
+  groundingStatus GeoGroundingStatus @default(MISSING)
+  errorCode       String?
+  inputTokens     Int?
+  outputTokens    Int?
+  costMicroEur    BigInt?
+  priceVersion    String?
+  promptFr        String
+  engine          String
+  model           String
+  groundedSearch  Boolean            @default(false)
+  brandMentioned  Boolean
+  citedUrls       String[]
+  status          String
+  sampledAt       DateTime           @default(now())
+  scanRun         ScanRun            @relation(fields: [scanRunId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  citations       SampleCitation[]
+  brandMatches    SampleBrandMatch[]
+
+  @@unique([id, workspaceId])
+  @@unique([workspaceId, scanRunId, promptId, engine, requestedModel], map: "EngineMention_durable_sample_key")
+}
+
+model SampleCitation {
+  id          String        @id @default(uuid())
+  workspaceId String
+  sampleId    String
+  ordinal     Int
+  url         String
+  title       String?
+  answerStart Int?
+  answerEnd   Int?
+  sample      EngineMention @relation(fields: [sampleId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+
+  @@unique([workspaceId, sampleId, ordinal])
+}
+
+model SampleBrandMatch {
+  id           String        @id @default(uuid())
+  workspaceId  String
+  sampleId     String
+  brandId      String
+  matchedAlias String?
+  answerStart  Int?
+  answerEnd    Int?
+  mentioned    Boolean
+  sample       EngineMention @relation(fields: [sampleId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  brand        Brand         @relation(fields: [brandId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+
+  @@unique([workspaceId, sampleId, brandId])
 }
 
 model SiteAudit {
-  id           String  @id @default(uuid())
-  scanRunId    String  @unique
-  hasJsonLd    Boolean
-  hasLlmsTxt   Boolean
-  patchSnippet String?
-  scanRun      ScanRun @relation(fields: [scanRunId], references: [id], onDelete: Cascade)
+  id             String         @id @default(uuid())
+  workspaceId    String
+  scanRunId      String
+  pageSnapshotId String?
+  inputHash      String?
+  status         GeoAuditStatus @default(NEEDS_REVIEW)
+  operations     Json?
+  evidenceMap    Json?
+  errors         Json?
+  attempts       Int            @default(0)
+  method         String?
+  graphVersion   String?
+  hasJsonLd      Boolean
+  hasLlmsTxt     Boolean
+  patchSnippet   String?
+  scanRun        ScanRun        @relation(fields: [scanRunId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  pageSnapshot   PageSnapshot?  @relation(fields: [pageSnapshotId, workspaceId, scanRunId], references: [id, workspaceId, scanRunId], onDelete: Cascade)
+
+  @@unique([workspaceId, scanRunId, pageSnapshotId])
 }
 
 // ============================================================================

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { MessageEvent } from '@nestjs/common';
 import Redis from 'ioredis';
 import { Observable } from 'rxjs';
@@ -10,6 +10,18 @@ const heartbeatMs = 15_000;
 const replayPageSize = 100;
 const terminalTypes = ['completed', 'failed'];
 const channelFor = (operationId: string) => `op:events:${operationId}`;
+
+export function isTerminalOperation(status: string) {
+  return ['COMPLETE', 'PARTIAL', 'FAILED', 'CANCELLED'].includes(status);
+}
+
+export function parseOperationCursor(lastEventId?: string) {
+  const cursor = lastEventId || '0';
+  if (!/^\d{1,10}$/.test(cursor) || Number(cursor) > 2_147_483_647) {
+    throw new BadRequestException('Invalid Last-Event-ID');
+  }
+  return Number(cursor);
+}
 
 export async function lockOperation(tx: Prisma.TransactionClient, workspaceId: string, operationId: string) {
   const [operation] = await tx.$queryRaw<{ status: string }[]>`
@@ -49,6 +61,15 @@ export class OperationEventsService implements OnModuleInit, OnModuleDestroy {
       }
     });
     void this.subscriber.connect().catch(() => undefined);
+  }
+
+  async status(workspaceId: string, operationId: string) {
+    const operation = await prisma.scanRun.findUnique({
+      where: { id: operationId, workspaceId, operationEvents: { some: {} } },
+      select: { status: true },
+    });
+    if (!operation) throw new NotFoundException('Operation was not found');
+    return operation.status;
   }
 
   async appendEvent(

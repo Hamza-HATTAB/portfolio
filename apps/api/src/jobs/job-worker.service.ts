@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { DelayedError, UnrecoverableError, Worker } from 'bullmq';
+import { GEO_LIVE_SCAN_JOB, GeoScanBusy, LiveGeoScanService } from '../modules/georadar/live-scan.service';
 import { GEO_SCAN_JOB, OperationsService } from './operations.service';
 import { OPERATIONS_QUEUE, type OperationJob, OutboxDispatcherService } from './outbox-dispatcher.service';
 
@@ -10,6 +11,7 @@ export class JobWorkerService implements OnModuleDestroy {
 
   constructor(
     private readonly operations: OperationsService,
+    private readonly live: LiveGeoScanService,
     private readonly dispatcher: OutboxDispatcherService,
   ) {}
 
@@ -19,14 +21,19 @@ export class JobWorkerService implements OnModuleDestroy {
     if (!url) throw new Error('REDIS_URL is required to run job workers');
 
     this.worker = new Worker<OperationJob>(OPERATIONS_QUEUE, async (job, token) => {
-      if (job.name !== GEO_SCAN_JOB) throw new UnrecoverableError(`Unsupported operation job: ${job.name}`);
+      const handler = job.name === GEO_LIVE_SCAN_JOB ? this.live : job.name === GEO_SCAN_JOB ? this.operations : undefined;
+      if (!handler) throw new UnrecoverableError(`Unsupported operation job: ${job.name}`);
       try {
-        await this.operations.run(job.data);
+        await handler.run(job.data);
       } catch (error) {
+        if (error instanceof GeoScanBusy) {
+          await job.moveToDelayed(error.retryAt, token);
+          throw new DelayedError();
+        }
         const attempt = job.attemptsMade + 1;
         if (attempt >= (job.opts.attempts ?? 1)) {
           try {
-            await this.operations.fail(job.data, attempt);
+            await handler.fail(job.data, attempt);
           } catch (persistError) {
             this.logger.error(`Could not record failure for job ${job.id}`, (persistError as Error).stack);
             await job.moveToDelayed(Date.now() + 30_000, token);

@@ -1,4 +1,4 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import type { Prisma } from '../generated/prisma/client';
 import { prisma } from '../lib/prisma';
@@ -14,6 +14,13 @@ interface IdempotencyInput {
 export interface StoredResponse {
   statusCode: number;
   response: Prisma.InputJsonValue;
+}
+
+export function requireIdempotencyKey(key: string | undefined) {
+  if (!key || !/^[!-~]{1,128}$/.test(key) || key.includes(',')) {
+    throw new BadRequestException('A valid Idempotency-Key header is required');
+  }
+  return key;
 }
 
 export function hashJson(value: Prisma.InputJsonValue) {
