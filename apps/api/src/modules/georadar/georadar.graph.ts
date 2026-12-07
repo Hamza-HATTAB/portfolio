@@ -10,6 +10,7 @@ const GeoJsonLdState = Annotation.Root({
   facts: Annotation<VisiblePageFacts>(),
   brandName: Annotation<string>(),
   verticalFr: Annotation<string>(),
+  fixtureOnly: Annotation<boolean>(),
   proposedJsonLd: Annotation<string>({
     reducer: (_curr, upd) => upd,
     default: () => '',
@@ -43,7 +44,7 @@ function buildDeterministicJsonLd(
 
 async function proposeJsonLdNode(state: typeof GeoJsonLdState.State) {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || process.env.DEMO_MODE === 'fixture') {
+  if (state.fixtureOnly || !apiKey || process.env.DEMO_MODE === 'fixture') {
     return {
       proposedJsonLd: buildDeterministicJsonLd(
         state.facts,
@@ -116,12 +117,14 @@ export async function runJsonLdSuggestionGraph(input: {
   facts: VisiblePageFacts;
   brandName: string;
   verticalFr: string;
+  fixtureOnly?: boolean;
 }) {
   return jsonLdGraph.invoke(
     {
       facts: input.facts,
       brandName: input.brandName,
       verticalFr: input.verticalFr,
+      fixtureOnly: input.fixtureOnly ?? false,
     },
     { recursionLimit: 10 },
   );

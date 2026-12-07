@@ -1,0 +1,21 @@
+import { Module } from '@nestjs/common';
+import { AuthModule } from '../auth/auth.module';
+import { BudgetService } from './budget.service';
+import { EventsController } from './events.controller';
+import { IdempotencyService } from './idempotency.service';
+import { JobWorkerService } from './job-worker.service';
+import { OperationEventsService } from './operation-events.service';
+import { OperationsController } from './operations.controller';
+import { OperationsService } from './operations.service';
+import { OutboxDispatcherService } from './outbox-dispatcher.service';
+
+@Module({
+  imports: [AuthModule],
+  controllers: [EventsController, OperationsController],
+  providers: [
+    BudgetService, IdempotencyService, JobWorkerService, OperationEventsService,
+    OperationsService, OutboxDispatcherService,
+  ],
+  exports: [JobWorkerService],
+})
+export class JobsModule {}

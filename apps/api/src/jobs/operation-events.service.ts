@@ -1,0 +1,199 @@
+import { Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import type { MessageEvent } from '@nestjs/common';
+import Redis from 'ioredis';
+import { Observable } from 'rxjs';
+import type { Prisma } from '../generated/prisma/client';
+import { prisma } from '../lib/prisma';
+import { RedisService } from '../lib/redis.service';
+
+const heartbeatMs = 15_000;
+const replayPageSize = 100;
+const terminalTypes = ['completed', 'failed'];
+const channelFor = (operationId: string) => `op:events:${operationId}`;
+
+export async function lockOperation(tx: Prisma.TransactionClient, workspaceId: string, operationId: string) {
+  const [operation] = await tx.$queryRaw<{ status: string }[]>`
+    SELECT "status" FROM "ScanRun"
+    WHERE "workspaceId" = ${workspaceId} AND "id" = ${operationId} FOR UPDATE
+  `;
+  if (!operation) throw new NotFoundException('Operation was not found');
+  return operation;
+}
+
+@Injectable()
+export class OperationEventsService implements OnModuleInit, OnModuleDestroy {
+  private subscriber?: Redis;
+  private readonly watchers = new Map<string, Set<() => void>>();
+  private readonly streams = new Set<() => void>();
+  private shuttingDown = false;
+
+  constructor(private readonly redis: RedisService) {}
+
+  onModuleInit() {
+    if (!process.env.REDIS_URL) return;
+    this.subscriber = new Redis(process.env.REDIS_URL, {
+      lazyConnect: true,
+      enableOfflineQueue: false,
+      autoResubscribe: false,
+      maxRetriesPerRequest: 0,
+      connectTimeout: 1500,
+      commandTimeout: 1500,
+    });
+    this.subscriber.on('error', () => {
+      // The heartbeat also checks the database when Redis is unavailable.
+    });
+    this.subscriber.on('message', (channel) => this.wakeWatchers(channel));
+    this.subscriber.on('ready', () => {
+      for (const channel of this.watchers.keys()) {
+        void this.subscribe(channel).then(() => this.wakeWatchers(channel));
+      }
+    });
+    void this.subscriber.connect().catch(() => undefined);
+  }
+
+  async appendEvent(
+    tx: Prisma.TransactionClient,
+    workspaceId: string,
+    operationId: string,
+    type: string,
+    data: Prisma.InputJsonValue,
+  ) {
+    await lockOperation(tx, workspaceId, operationId);
+    const last = await tx.operationEvent.findFirst({
+      where: { workspaceId, operationId },
+      orderBy: { seq: 'desc' },
+      select: { seq: true },
+    });
+    const event = await tx.operationEvent.create({
+      data: { workspaceId, operationId, seq: (last?.seq ?? 0) + 1, type, data },
+    });
+    return {
+      event,
+      // The caller publishes after commit so readers can already see the event.
+      publishAfterCommit: async () => {
+        await this.redis.readyClient?.publish(channelFor(operationId), '1').catch(() => undefined);
+      },
+    };
+  }
+
+  stream(workspaceId: string, operationId: string, after: number, terminalAtOpen: boolean) {
+    return new Observable<MessageEvent>((observer) => {
+      if (this.shuttingDown) {
+        observer.complete();
+        return;
+      }
+
+      const channel = channelFor(operationId);
+      const close = () => observer.complete();
+      let cursor = after;
+      let reading = false;
+      let pending = false;
+      let watching = false;
+
+      const drain = async () => {
+        reading = true;
+        try {
+          while (pending && !observer.closed) {
+            pending = false;
+            const events = await prisma.operationEvent.findMany({
+              where: { workspaceId, operationId, seq: { gt: cursor } },
+              orderBy: { seq: 'asc' },
+              take: replayPageSize,
+            });
+            for (const event of events) {
+              if (observer.closed) return;
+              cursor = event.seq;
+              observer.next({ id: String(event.seq), type: event.type, data: JSON.stringify(event.data) });
+              if (terminalTypes.includes(event.type)) {
+                close();
+                return;
+              }
+            }
+
+            if (events.length === replayPageSize) {
+              pending = true;
+              continue;
+            }
+
+            const terminal = terminalAtOpen || await prisma.operationEvent.findFirst({
+              where: { workspaceId, operationId, seq: { lte: cursor }, type: { in: terminalTypes } },
+              select: { seq: true },
+            });
+            if (terminal) {
+              close();
+              return;
+            }
+
+            if (!watching && !observer.closed) {
+              watching = true;
+              await this.watch(channel, wake);
+              // Read again after subscribing to catch commits during the first replay.
+              pending = true;
+            }
+          }
+        } catch (error) {
+          observer.error(error);
+        } finally {
+          reading = false;
+        }
+      };
+
+      const wake = () => {
+        pending = true;
+        if (!reading && !observer.closed) void drain();
+      };
+
+      this.streams.add(close);
+      const heartbeat = setInterval(() => {
+        observer.next({ comment: 'heartbeat' });
+        wake();
+      }, heartbeatMs);
+      observer.next({ comment: 'connected' });
+      wake();
+
+      return () => {
+        clearInterval(heartbeat);
+        this.streams.delete(close);
+        if (watching) this.unwatch(channel, wake);
+      };
+    });
+  }
+
+  private wakeWatchers(channel: string) {
+    for (const wake of this.watchers.get(channel) ?? []) wake();
+  }
+
+  private async watch(channel: string, wake: () => void) {
+    const existing = this.watchers.get(channel);
+    if (existing) {
+      existing.add(wake);
+    } else {
+      this.watchers.set(channel, new Set([wake]));
+    }
+    // Each caller waits for a subscription acknowledgement before the second read.
+    await this.subscribe(channel);
+  }
+
+  private async subscribe(channel: string) {
+    if (this.subscriber?.status === 'ready') {
+      await this.subscriber.subscribe(channel).catch(() => undefined);
+    }
+  }
+
+  private unwatch(channel: string, wake: () => void) {
+    const watchers = this.watchers.get(channel);
+    watchers?.delete(wake);
+    if (watchers?.size === 0) {
+      this.watchers.delete(channel);
+      if (this.subscriber?.status === 'ready') {
+        void this.subscriber.unsubscribe(channel).catch(() => undefined);
+      }
+    }
+  }
+
+  onModuleDestroy() {
+    this.shuttingDown = true;
+    for (const close of this.streams) close();
+    this.subscriber?.disconnect();
+  }
+}

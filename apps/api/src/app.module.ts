@@ -2,7 +2,8 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER } from '@nestjs/core';
 import { AuthModule } from './auth/auth.module';
-import { ApiErrorFilter } from './lib/api-error.filter';
+import { JobsModule } from './jobs/jobs.module';
+import { ProblemFilter } from './lib/problem-filter';
 import { InfrastructureModule } from './lib/infrastructure.module';
 import { MediaModule } from './media/media.module';
 import { HealthController } from './health.controller';
@@ -15,12 +16,13 @@ import { RayonPulseModule } from './modules/rayonpulse/rayonpulse.module';
     ConfigModule.forRoot({ isGlobal: true }),
     InfrastructureModule,
     AuthModule,
+    JobsModule,
     MediaModule,
     GeoRadarModule,
     RayonPulseModule,
     AllergenScanModule,
   ],
   controllers: [HealthController],
-  providers: [{ provide: APP_FILTER, useClass: ApiErrorFilter }],
+  providers: [{ provide: APP_FILTER, useClass: ProblemFilter }],
 })
 export class AppModule {}

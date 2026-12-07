@@ -9,22 +9,25 @@ datasource db {
 }
 
 model Workspace {
-  id                String            @id @default(uuid())
-  name              String
-  monthlyRequestCap Int               @default(1000)
-  requestsUsed      Int               @default(0)
-  createdAt         DateTime          @default(now())
-  apiKeys           ApiKey[]
-  auditLogs         GatewayAuditLog[]
-  memberships       Membership[]
-  evidenceAssets    EvidenceAsset[]
-  auditEvents       AuditEvent[]
-  brands            Brand[]
-  scanRuns          ScanRun[]
-  allergenScans     AllergenScan[]
-  menuDishes        MenuDish[]
-  catalogSkus       CatalogSku[]
-  shelfAudits       ShelfAudit[]
+  id                 String              @id @default(uuid())
+  name               String
+  monthlyRequestCap  Int                 @default(1000)
+  requestsUsed       Int                 @default(0)
+  createdAt          DateTime            @default(now())
+  apiKeys            ApiKey[]
+  auditLogs          GatewayAuditLog[]
+  memberships        Membership[]
+  evidenceAssets     EvidenceAsset[]
+  auditEvents        AuditEvent[]
+  brands             Brand[]
+  scanRuns           ScanRun[]
+  allergenScans      AllergenScan[]
+  menuDishes         MenuDish[]
+  catalogSkus        CatalogSku[]
+  shelfAudits        ShelfAudit[]
+  idempotencyRecords IdempotencyRecord[]
+  outboxEvents       OutboxEvent[]
+  spendBuckets       SpendBucket[]
 
   @@map("Tenant")
 }
@@ -184,6 +187,11 @@ model ScanRun {
   siteAudit          SiteAudit?
   workspace          Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
 
+  jobSteps         JobStep[]
+  operationEvents  OperationEvent[]
+  providerAttempts ProviderAttempt[]
+
+  @@unique([id, workspaceId])
   @@index([workspaceId])
 }
 
@@ -284,4 +292,122 @@ model RestockTask {
   expectedPriceCents Int?
   confirmed          Boolean    @default(false)
   shelfAudit         ShelfAudit @relation(fields: [shelfAuditId], references: [id], onDelete: Cascade)
+}
+
+// ============================================================================
+// 5. Durable workspace jobs
+// ============================================================================
+model IdempotencyRecord {
+  id          String    @id @default(uuid())
+  workspaceId String
+  principalId String
+  operation   String
+  key         String
+  requestHash String
+  statusCode  Int
+  response    Json
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, principalId, operation, key])
+}
+
+model OutboxEvent {
+  id               String    @id @default(uuid())
+  workspaceId      String
+  type             String
+  aggregateId      String
+  aggregateVersion Int
+  payload          Json
+  availableAt      DateTime  @default(now())
+  leaseOwner       String?
+  leaseUntil       DateTime?
+  sentAt           DateTime?
+  attempts         Int       @default(0)
+  lastError        String?
+  createdAt        DateTime  @default(now())
+  workspace        Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  // The PostgreSQL migration creates the partial index on unsent availableAt.
+
+  @@unique([workspaceId, type, aggregateId, aggregateVersion], map: "OutboxEvent_logical_event_key")
+}
+
+enum JobStepState {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+model JobStep {
+  id          String       @id @default(uuid())
+  workspaceId String
+  operationId String
+  step        String
+  inputHash   String
+  state       JobStepState @default(PENDING)
+  leaseToken  String?
+  leaseUntil  DateTime?
+  resultRef   String?
+  attempts    Int          @default(0)
+  createdAt   DateTime     @default(now())
+  operation   ScanRun      @relation(fields: [operationId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+
+  @@unique([workspaceId, operationId, step, inputHash])
+}
+
+model OperationEvent {
+  workspaceId String
+  operationId String
+  seq         Int
+  type        String
+  data        Json
+  createdAt   DateTime @default(now())
+  operation   ScanRun  @relation(fields: [operationId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+
+  @@id([workspaceId, operationId, seq])
+  @@index([workspaceId, operationId, seq])
+}
+
+model SpendBucket {
+  id               String            @id @default(uuid())
+  workspaceId      String
+  period           String
+  currency         String
+  capMicroEur      BigInt
+  reservedMicroEur BigInt            @default(0)
+  settledMicroEur  BigInt            @default(0)
+  workspace        Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  attempts         ProviderAttempt[]
+
+  @@unique([workspaceId, period, currency])
+  @@unique([workspaceId, id])
+}
+
+enum ProviderAttemptStatus {
+  RESERVED
+  SETTLED
+  UNKNOWN
+}
+
+model ProviderAttempt {
+  id                String                @id @default(uuid())
+  workspaceId       String
+  operationId       String
+  step              String
+  ordinal           Int
+  provider          String
+  model             String
+  status            ProviderAttemptStatus @default(RESERVED)
+  providerRequestId String?
+  reservedMicroEur  BigInt
+  actualMicroEur    BigInt?
+  usage             Json?
+  priceVersion      String?
+  createdAt         DateTime              @default(now())
+  spendBucketId     String
+  spendBucket       SpendBucket           @relation(fields: [workspaceId, spendBucketId], references: [workspaceId, id], onDelete: Restrict)
+  operation         ScanRun               @relation(fields: [operationId, workspaceId], references: [id, workspaceId], onDelete: Restrict)
+
+  @@unique([workspaceId, operationId, step, ordinal])
 }

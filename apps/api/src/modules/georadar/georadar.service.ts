@@ -159,7 +159,7 @@ export class GeoRadarService {
         const local = this.progress.get(scanId);
         const cached = await this.redis.readyClient?.get(`georadar:progress:${scanId}`).catch(() => null);
         const latest = local ?? (cached ? JSON.parse(cached) as GeoScanProgressEvent : null);
-        if (scan.status === 'RUNNING') return latest?.progress === 100 ? null : latest;
+        if (scan.status === 'RUNNING' || scan.status === 'QUEUED') return latest?.progress === 100 ? null : latest;
         if (latest?.progress === 100) return latest;
         return scan.status === 'COMPLETED'
           ? { scanId, step: 'done', progress: 100, detail: 'Scan complete' }

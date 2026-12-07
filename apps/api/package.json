@@ -4,12 +4,15 @@
   "private": true,
   "scripts": {
     "build": "nest build",
+    "build:worker": "nest build",
     "start": "node dist/src/main",
+    "start:worker": "node dist/src/worker.js",
     "start:dev": "nest start --watch",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",
     "typecheck": "tsc --noEmit",
-    "test:x1": "node --test dist/test/x1-workspace.e2e-spec.js"
+    "test:x1": "node --test dist/test/x1-workspace.e2e-spec.js",
+    "test:x2": "node --test dist/test/x2-jobs.e2e-spec.js"
   },
   "dependencies": {
     "@langchain/core": "^1.0.0",
