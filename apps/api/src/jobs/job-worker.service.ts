@@ -1,6 +1,8 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { DelayedError, UnrecoverableError, Worker } from 'bullmq';
 import { GEO_LIVE_SCAN_JOB, GeoScanBusy, LiveGeoScanService } from '../modules/georadar/live-scan.service';
+import { SHELF_EXTRACTION_JOB, ShelfExtractionProcessor } from '../modules/rayonpulse/shelf-extraction.processor';
+import { SHELF_REVIEW_EVENT, ShelfReviewService } from '../modules/rayonpulse/shelf-review.service';
 import { GEO_SCAN_JOB, OperationsService } from './operations.service';
 import { OPERATIONS_QUEUE, type OperationJob, OutboxDispatcherService } from './outbox-dispatcher.service';
 
@@ -12,6 +14,8 @@ export class JobWorkerService implements OnModuleDestroy {
   constructor(
     private readonly operations: OperationsService,
     private readonly live: LiveGeoScanService,
+    private readonly shelfExtraction: ShelfExtractionProcessor,
+    private readonly shelfReview: ShelfReviewService,
     private readonly dispatcher: OutboxDispatcherService,
   ) {}
 
@@ -20,8 +24,14 @@ export class JobWorkerService implements OnModuleDestroy {
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL is required to run job workers');
 
+    const handlers = new Map<string, { run(job: OperationJob): Promise<unknown>; fail(job: OperationJob, attempt: number): Promise<unknown> }>([
+      [GEO_LIVE_SCAN_JOB, this.live],
+      [GEO_SCAN_JOB, this.operations],
+      [SHELF_EXTRACTION_JOB, this.shelfExtraction],
+      [SHELF_REVIEW_EVENT, this.shelfReview],
+    ]);
     this.worker = new Worker<OperationJob>(OPERATIONS_QUEUE, async (job, token) => {
-      const handler = job.name === GEO_LIVE_SCAN_JOB ? this.live : job.name === GEO_SCAN_JOB ? this.operations : undefined;
+      const handler = handlers.get(job.name);
       if (!handler) throw new UnrecoverableError(`Unsupported operation job: ${job.name}`);
       try {
         await handler.run(job.data);

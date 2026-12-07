@@ -7,5 +7,6 @@ import { AssetsService } from './assets.service';
   imports: [AuthModule],
   controllers: [AssetsController],
   providers: [AssetsService],
+  exports: [AssetsService],
 })
 export class MediaModule {}

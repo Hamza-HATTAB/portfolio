@@ -32,6 +32,15 @@ export async function lockOperation(tx: Prisma.TransactionClient, workspaceId: s
   return operation;
 }
 
+export async function lockShelfAudit(tx: Prisma.TransactionClient, workspaceId: string, id: string) {
+  const [audit] = await tx.$queryRaw<{ status: string; version: number }[]>`
+    SELECT "extractionStatus" AS "status", "version" FROM "ShelfAudit"
+    WHERE "workspaceId" = ${workspaceId} AND "id" = ${id} FOR UPDATE
+  `;
+  if (!audit) throw new NotFoundException('Shelf audit was not found');
+  return audit;
+}
+
 @Injectable()
 export class OperationEventsService implements OnModuleInit, OnModuleDestroy {
   private subscriber?: Redis;
@@ -78,15 +87,18 @@ export class OperationEventsService implements OnModuleInit, OnModuleDestroy {
     operationId: string,
     type: string,
     data: Prisma.InputJsonValue,
+    subject: 'scan' | 'shelf' = 'scan',
   ) {
-    await lockOperation(tx, workspaceId, operationId);
+    const subjectId = subject === 'scan' ? { scanRunId: operationId } : { shelfAuditId: operationId };
+    if (subject === 'scan') await lockOperation(tx, workspaceId, operationId);
+    else await lockShelfAudit(tx, workspaceId, operationId);
     const last = await tx.operationEvent.findFirst({
       where: { workspaceId, operationId },
       orderBy: { seq: 'desc' },
       select: { seq: true },
     });
     const event = await tx.operationEvent.create({
-      data: { workspaceId, operationId, seq: (last?.seq ?? 0) + 1, type, data },
+      data: { workspaceId, operationId, seq: (last?.seq ?? 0) + 1, type, data, ...subjectId },
     });
     return {
       event,

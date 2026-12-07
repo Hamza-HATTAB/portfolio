@@ -3,6 +3,10 @@ import { AuthModule } from '../auth/auth.module';
 import { GeoCrawlerService } from '../modules/georadar/crawler.service';
 import { GroundedProvider } from '../modules/georadar/grounded-provider';
 import { LiveGeoScanService } from '../modules/georadar/live-scan.service';
+import { MediaModule } from '../media/media.module';
+import { AssortmentService } from '../modules/rayonpulse/assortment.service';
+import { ShelfExtractionProcessor } from '../modules/rayonpulse/shelf-extraction.processor';
+import { ShelfReviewService } from '../modules/rayonpulse/shelf-review.service';
 import { BudgetService } from './budget.service';
 import { EventsController } from './events.controller';
 import { IdempotencyService } from './idempotency.service';
@@ -13,12 +17,15 @@ import { OperationsService } from './operations.service';
 import { OutboxDispatcherService } from './outbox-dispatcher.service';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, MediaModule],
   controllers: [EventsController, OperationsController],
   providers: [
     BudgetService, IdempotencyService, JobWorkerService, OperationEventsService,
     OperationsService, OutboxDispatcherService, GeoCrawlerService, GroundedProvider, LiveGeoScanService,
+    AssortmentService, ShelfExtractionProcessor, ShelfReviewService,
   ],
-  exports: [JobWorkerService, LiveGeoScanService, OperationEventsService],
+  exports: [
+    JobWorkerService, LiveGeoScanService, OperationEventsService, AssortmentService, ShelfExtractionProcessor, ShelfReviewService,
+  ],
 })
 export class JobsModule {}

@@ -271,6 +271,7 @@ export function GeoRadarDashboard() {
   for (const record of scans) {
     if (record.status !== "COMPLETED" || trendRuns.has(record.id)) continue
     const { brandHits, successful, attempted, mentionRatePercent } = record.metrics
+    if (mentionRatePercent === null) continue
     trendRuns.set(record.id, { scanId: record.id, createdAt: record.createdAt, brandHits, successful, attempted, mentionRatePercent })
   }
   const recordedRuns = [...trendRuns.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-20)
@@ -337,7 +338,7 @@ export function GeoRadarDashboard() {
           </div>
           {hasSelectedRecord ? <dl className="telemetry-grid">
             <Metric title="Mention Rate" icon={Crosshair}>
-              <span className="numeric block text-metric font-semibold">{successful ? `${metrics?.mentionRatePercent.toFixed(1)}%` : "—"}</span>
+              <span className="numeric block text-metric font-semibold">{metrics?.mentionRatePercent != null ? `${metrics.mentionRatePercent.toFixed(1)}%` : "—"}</span>
               {metrics && <span className="numeric block text-label text-muted-foreground">{metrics.brandHits} / {successful} successful</span>}
             </Metric>
             <Metric title="Provider Failures" icon={TriangleAlert}>

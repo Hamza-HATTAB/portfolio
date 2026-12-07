@@ -15,6 +15,7 @@ export async function extractStructuredVision<T>(params: {
   prompt: string;
   schema: z.ZodSchema<T>;
   fallback: () => T;
+  signal?: AbortSignal;
 }): Promise<{ data: T; source: 'gemini_vision' | 'fixture_fallback' }> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || process.env.DEMO_MODE === 'fixture') {
@@ -39,7 +40,7 @@ export async function extractStructuredVision<T>(params: {
       ],
     });
 
-    const res = await model.invoke([msg]);
+    const res = await model.invoke([msg], { signal: params.signal });
     const rawText = typeof res.content === 'string' ? res.content : JSON.stringify(res.content);
     const jsonText = rawText.replace(/^```json\s*|\s*```$/g, '').trim();
     const parsed = params.schema.parse(JSON.parse(jsonText));

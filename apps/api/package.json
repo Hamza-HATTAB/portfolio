@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test:x1": "node --test dist/test/x1-workspace.e2e-spec.js",
     "test:x2": "node --test dist/test/x2-jobs.e2e-spec.js",
-    "test:geo": "node --test dist/test/georadar.e2e-spec.js"
+    "test:geo": "node --test dist/test/georadar.e2e-spec.js",
+    "test:rayon": "node --test dist/test/rayonpulse.e2e-spec.js"
   },
   "dependencies": {
     "@langchain/core": "^1.0.0",

@@ -40,7 +40,7 @@ interface AuditResult {
 
 const findingTones: Record<Task["issueType"], string> = {
   PRICE_MISMATCH: "text-danger", PROMO_MISMATCH: "text-danger",
-  NOT_OBSERVED: "text-warning", AMBIGUOUS_MATCH: "text-warning", OK: "text-success",
+  NOT_OBSERVED: "text-warning", LOW_FACINGS: "text-warning", AMBIGUOUS_MATCH: "text-warning", OK: "text-success",
 }
 
 const auditDate = new Intl.DateTimeFormat("en-GB", { dateStyle: "short", timeStyle: "short", timeZone: "UTC" })
