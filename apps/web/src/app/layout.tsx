@@ -1,25 +1,24 @@
 import type { Metadata } from "next"
-import { Geist, Geist_Mono } from "next/font/google"
-
+import { Suspense } from "react"
 import { SiteNav } from "@/components/site-nav"
 import "./globals.css"
 
-const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] })
-const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] })
-
 export const metadata: Metadata = {
-  title: { default: "Fieldwork Systems", template: "%s | Fieldwork Systems" },
-  description: "Explore three TypeScript systems for AI search visibility, shelf audits, and French food label review.",
+  title: { default: "Hamza Hattab", template: "%s · Hamza Hattab" },
+  description: "Portfolio de Hamza Hattab. Visibilité IA, audits en rayon et traçabilité des étiquettes alimentaires.",
 }
+
+const productFonts = "https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@400;500;600&family=Geist:wght@400..600&family=IBM+Plex+Mono&family=Source+Sans+3:wght@400..600&family=Spectral:wght@400;600&display=swap"
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
-      <body className="min-h-dvh">
-        <a href="#main-content" className="action action-primary skip-link">
-          Skip to content
-        </a>
-        <SiteNav />
+    <html lang="fr">
+      <head>
+        <link rel="stylesheet" href={productFonts} referrerPolicy="no-referrer" />
+      </head>
+      <body>
+        <a href="#main-content" className="skip-link">Aller au contenu</a>
+        <Suspense><SiteNav /></Suspense>
         {children}
       </body>
     </html>

@@ -1,0 +1,73 @@
+"use client"
+
+import { Camera, Upload } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { useEffect, useRef, useState, type FormEvent } from "react"
+import { apiRequest, jsonRequest, workspaceApi } from "@/lib/api"
+import { imageAccept, uploadEvidence } from "@/lib/evidence-upload"
+import { ActionError, useAction } from "../workbench/controls"
+
+export function EvidencePicker({ file, choose }: { file?: File; choose: (file?: File) => void }) {
+  const preview = useRef<HTMLImageElement>(null)
+  const camera = useRef<HTMLInputElement>(null)
+  const gallery = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const image = preview.current
+    if (!file || !image) return
+    const url = URL.createObjectURL(file)
+    image.src = url
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+  return <>
+    <div className="toolbar capture-tools">
+      <input ref={camera} type="file" accept={imageAccept} capture="environment" aria-label="Prendre une photo" hidden onChange={event => { if (event.target.files?.[0]) choose(event.target.files[0]); event.target.value = "" }} />
+      <input ref={gallery} type="file" accept={imageAccept} aria-label="Téléverser une photo" hidden onChange={event => { if (event.target.files?.[0]) choose(event.target.files[0]); event.target.value = "" }} />
+      <button type="button" onClick={() => camera.current?.click()}><Camera size={18} aria-hidden /> Prendre une photo</button>
+      <button type="button" onClick={() => gallery.current?.click()}><Upload size={18} aria-hidden /> Choisir un fichier</button>
+      {file && <button type="button" onClick={() => choose(undefined)}>Retirer la photo</button>}
+    </div>
+    {file && <figure className="local-preview">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img ref={preview} alt="Aperçu de la photo à envoyer" /><figcaption>{file.name}</figcaption>
+    </figure>}
+  </>
+}
+
+export function BayCapture({ wid, bid }: { wid: string; bid: string }) {
+  const [file, setFile] = useState<File>()
+  const [coverage, setCoverage] = useState("PARTIAL")
+  const action = useAction()
+  const router = useRouter()
+  const staged = useRef<{ file: File; assetId: string; capturedAt: string; keys: Map<string, string> } | null>(null)
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void action.run(async () => {
+      if (!file) return
+      let capture = staged.current
+      if (capture?.file !== file) {
+        const capturedAt = new Date(file.lastModified || Date.now()).toISOString()
+        const asset = await uploadEvidence(wid, "rayon", file)
+        capture = { file, assetId: asset.id, capturedAt, keys: new Map() }
+        staged.current = capture
+      }
+      const key = capture.keys.get(coverage) ?? crypto.randomUUID()
+      capture.keys.set(coverage, key)
+      const { assetId, capturedAt } = capture
+      const audit = await apiRequest<{ id: string }>(`${workspaceApi(wid)}/rayon/bays/${bid}/audits`,
+        jsonRequest("POST", { assetId, capturedAt, coverage }, { "Idempotency-Key": key }))
+      router.push(`/rayonpulse/w/${wid}/audits/${audit.id}`)
+    })
+  }
+
+  return <section className="capture-work">
+    <h2>Photographier la baie</h2>
+    <form className="work-form" onSubmit={submit}>
+      <fieldset disabled={action.pending}><legend>Photo de la baie</legend><EvidencePicker file={file} choose={setFile} /></fieldset>
+      <label>Couverture <select value={coverage} onChange={event => setCoverage(event.target.value)} disabled={action.pending}>
+        <option value="PARTIAL">Vue partielle</option><option value="FULL_BAY">Baie entière</option>
+      </select></label>
+      <button className="primary" disabled={!file || action.pending}>{action.pending ? "Envoi en cours…" : "Lancer l’audit"}</button>
+      <ActionError error={action.error} />
+    </form>
+  </section>
+}

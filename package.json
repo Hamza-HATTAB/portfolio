@@ -12,6 +12,7 @@
     "dev:web": "pnpm --filter web dev",
     "build:web": "pnpm --filter web build",
     "db:generate": "pnpm --filter api prisma:generate",
-    "db:migrate": "pnpm --filter api prisma:migrate"
+    "db:migrate": "pnpm --filter api prisma:migrate",
+    "test:ui": "pnpm --filter web test:ui"
   }
 }

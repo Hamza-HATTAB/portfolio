@@ -1,0 +1,57 @@
+"use client"
+
+import Link from "next/link"
+import { useApiResource } from "@/hooks/use-api-resource"
+import { useOperationEvents } from "@/hooks/use-operation-events"
+import { formatCents, formatDate, workspaceApi } from "@/lib/api"
+import { ResourceState, Status, Title, useSelection } from "../workbench/controls"
+import { DecisionPanel, FindingEvidence } from "./decision-panel"
+import { PhotoInspector } from "./photo-inspector"
+import { outcomes, type Audit, type Finding } from "./types"
+
+export function AuditWorkbench({ wid, aid, storeId }: { wid: string; aid: string; storeId?: string }) {
+  const base = `/rayonpulse/w/${wid}`
+  const path = `${workspaceApi(wid)}/rayon/audits/${aid}`
+  const resource = useApiResource<Audit>(path)
+  const audit = resource.data
+  const active = audit?.extractionStatus === "QUEUED" || audit?.extractionStatus === "RUNNING"
+  useOperationEvents(path, active, resource.refresh)
+  const selection = useSelection()
+  if (!audit || resource.error) return <ResourceState resource={resource} />
+  if (storeId && audit.bay?.storeId !== storeId) return <p role="alert">Audit introuvable dans ce magasin.</p>
+  const observation = audit.observations?.find(item => item.id === selection.get("etiquette"))
+  const finding = audit.findings?.find(item => item.id === selection.get("ecart"))
+    ?? audit.findings?.find(item => item.observationId && item.observationId === observation?.id)
+  const selectedObservation = observation ?? audit.observations?.find(item => item.id === finding?.observationId)
+  const selectObservation = (id: string) => selection.set({ etiquette: id, ecart: null })
+  const selectFinding = (item: Finding) => selection.set({ ecart: item.id, etiquette: item.observationId })
+  const state = audit.extractionStatus === "COMPLETE" ? audit.reviewStatus : audit.extractionStatus
+  return <>
+    <Title eyebrow={audit.bay?.store?.name} actions={<Link className="button" href={`${base}/tasks`}>File de tâches</Link>}>Audit · Baie {audit.bayCode}</Title>
+    <div className="toolbar">
+      <Status tone={state === "REVIEWED" || state === "NO_FINDINGS" ? "ok" : state === "FAILED" || state === "REVIEW_REQUIRED" ? "warning" : "pending"}>{outcomes[state] ?? state}</Status>
+      <time dateTime={audit.capturedAt ?? audit.createdAt}>{formatDate(audit.capturedAt ?? audit.createdAt, audit.bay?.store?.timeZone, true)}</time>
+      {audit.coverage && <span>{audit.coverage === "FULL_BAY" ? "Baie entière" : "Vue partielle"}</span>}
+      {active && <button type="button" onClick={resource.refresh}>Actualiser</button>}
+    </div>
+    <div className="shelf-work">
+      <section className="photo-work"><h2>Photographie du rayon</h2>
+        {audit.assetId && <PhotoInspector key={audit.assetId} src={`${workspaceApi(wid)}/assets/${audit.assetId}/view`}
+          alt={`Photographie de la baie ${audit.bayCode}`} observations={audit.observations} selected={selectedObservation} onSelect={selectObservation} />}
+        {!audit.assetId && <p>Aucune photo enregistrée pour cet audit.</p>}
+        {!!audit.observations?.length && <div className="shelf-tags" aria-label="Étiquettes relevées">
+          {audit.observations.map(item => <button key={item.id} type="button" aria-pressed={selectedObservation?.id === item.id} onClick={() => selectObservation(item.id)}>
+            <span>{item.rawText}</span><strong>{formatCents(item.shelfCents)}</strong>
+          </button>)}
+        </div>}
+      </section>
+      <div className="shelf-review">
+        {(finding || selectedObservation) && <FindingEvidence audit={audit} finding={finding} observation={selectedObservation} />}
+        <DecisionPanel key={audit.version} audit={audit} endpoint={path} etag={resource.etag}
+          selected={finding} select={selectFinding} refreshed={resource.refresh} />
+        {audit.reviewStatus === "REVIEWED" && <ul className="data-lines">{audit.findings?.filter(item => item.decision).map(item =>
+          <li key={item.id}><button type="button" onClick={() => selectFinding(item)}>{outcomes[item.decision ?? ""]} · {item.reason}</button></li>)}</ul>}
+      </div>
+    </div>
+  </>
+}

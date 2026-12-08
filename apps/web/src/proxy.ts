@@ -1,13 +1,7 @@
-import { NextResponse } from 'next/server';
-import type { NextRequest } from 'next/server';
+import { NextResponse, type NextRequest } from "next/server"
 
 export default function proxy(request: NextRequest) {
-  if (request.nextUrl.pathname === '/demo') {
-    return NextResponse.redirect(new URL('/dashboard', request.url));
-  }
-  return NextResponse.next();
+  return NextResponse.redirect(new URL("/espaces?produit=georadar", request.url))
 }
 
-export const config = {
-  matcher: ['/demo', '/dashboard/:path*'],
-};
+export const config = { matcher: ["/demo"] }
