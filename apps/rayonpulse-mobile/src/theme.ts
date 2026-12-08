@@ -1,28 +1,36 @@
+import { useFonts } from 'expo-font';
+import { StyleSheet } from 'react-native';
+import type { MobileTheme } from '@portfolio/mobile';
+
 export const theme = {
   colors: {
-    bg: '#F8FAFC',
+    bg: '#F4F6F2',
     surface: '#FFFFFF',
-    text: '#0F172A',
-    muted: '#64748B',
-    border: '#E2E8F0',
-    primary: '#0F172A',
-    accent: '#2563EB',
-    warningBg: '#FEF3C7',
-    warningText: '#92400E',
-    dangerBg: '#FEE2E2',
-    dangerText: '#991B1B',
-    successBg: '#DCFCE7',
-    successText: '#166534',
+    text: '#19251E',
+    muted: '#526257',
+    primary: '#19583B',
+    onPrimary: '#FFFFFF',
+    border: '#D5DDD5',
+    focus: '#19583B',
+    danger: '#A12B23',
+    selected: '#E4EFE6',
   },
-  spacing: {
-    xs: 4,
-    sm: 8,
-    md: 16,
-    lg: 24,
-  },
-  radius: {
-    sm: 6,
-    md: 10,
-    lg: 14,
-  },
-} as const;
+  headings: undefined,
+} satisfies MobileTheme;
+
+const productFonts = {
+  ProductBody: 'https://raw.githubusercontent.com/google/fonts/main/ofl/barlow/Barlow-Regular.ttf',
+  ProductHeading: 'https://raw.githubusercontent.com/google/fonts/main/ofl/barlowsemicondensed/BarlowSemiCondensed-SemiBold.ttf',
+};
+const loadedTheme = { ...theme, body: 'ProductBody', headings: 'ProductHeading' };
+
+export function useProductTheme() {
+  const [loaded] = useFonts(productFonts);
+  return loaded ? loadedTheme : theme;
+}
+
+export const chrome = StyleSheet.create({
+  header: { backgroundColor: theme.colors.surface },
+  tab: { minHeight: 48, minWidth: 48 },
+  label: { fontSize: 14, fontWeight: '600' },
+});

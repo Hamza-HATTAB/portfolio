@@ -11,7 +11,7 @@ import { requireIdempotencyKey } from '../../jobs/idempotency.service';
 import { isTerminalOperation, OperationEventsService, parseOperationCursor } from '../../jobs/operation-events.service';
 import { RateLimitGuard } from '../../lib/rate-limit.guard';
 import {
-  correctionSchema, deliverySchema, dishRevisionSchema, dishSchema, establishmentPatchSchema,
+  correctionSchema, deliveryQuerySchema, deliverySchema, dishRevisionSchema, dishSchema, establishmentPatchSchema,
   establishmentSchema, matrixExportSchema, matrixQuerySchema, productPatchSchema, productSchema,
   scanQuerySchema, scanSchema, signSchema, supplierPatchSchema, supplierSchema,
 } from './allergenscan.schemas';
@@ -118,6 +118,11 @@ export class AllergenScanController {
     return this.suppliers.patchProduct(req, supplierId, id, body);
   }
 
+  @Get('deliveries')
+  listDeliveries(@Param('wid') wid: string, @Query({ schema: deliveryQuerySchema }) query: z.infer<typeof deliveryQuerySchema>) {
+    return this.deliveries.list(wid, query.cursor);
+  }
+
   @Post('establishments/:id/deliveries')
   @Roles('OWNER', 'MANAGER', 'OPERATOR')
   @Scopes('allergen:write')
@@ -140,7 +145,7 @@ export class AllergenScanController {
     @Headers('idempotency-key') key: string | undefined,
     @Body({ schema: scanSchema }) body: z.infer<typeof scanSchema>,
   ) {
-    const result = await this.extraction.submit(req, id, body.assetId, key);
+    const result = await this.extraction.submit(req, id, body.assetId, key, body.photos);
     res.status(result.statusCode).json(result.response);
   }
 
@@ -168,6 +173,11 @@ export class AllergenScanController {
     const after = parseOperationCursor(lastEventId ?? cursor);
     const status = await this.scans.extractionStatus(wid, id);
     return this.events.stream(wid, id, after, isTerminalOperation(status));
+  }
+
+  @Get('scans/:id/revisions')
+  getRevisions(@Param('wid') wid: string, @Param('id') id: string) {
+    return this.scans.getRevisions(wid, id);
   }
 
   @Post('scans/:id/revisions')

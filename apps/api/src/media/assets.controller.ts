@@ -1,6 +1,7 @@
 import {
-  Body, Controller, Get, Header, Param, Post, Put, Req, UnprocessableEntityException, UseGuards,
+  Body, Controller, Get, Header, Param, Post, Put, Req, Res, UnprocessableEntityException, UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import { Roles, Scopes } from '../auth/decorators';
 import type { AuthorizedWorkspaceRequest } from '../auth/decorators';
@@ -50,7 +51,9 @@ export class AssetsController {
   @Scopes('assets:read')
   @Header('Cache-Control', 'private, no-store')
   @Header('X-Content-Type-Options', 'nosniff')
-  view(@Param('id') id: string, @Req() request: AuthorizedWorkspaceRequest) {
-    return this.assets.view(id, request.workspace.id);
+  async view(@Param('id') id: string, @Req() request: AuthorizedWorkspaceRequest, @Res({ passthrough: true }) res: Response) {
+    const { stream, sha256 } = await this.assets.openVerified(id, request.workspace.id);
+    if (sha256) res.setHeader('X-Evidence-Sha256', sha256);
+    return stream;
   }
 }

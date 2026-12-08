@@ -82,6 +82,17 @@ export class AllergenScanService {
     return result;
   }
 
+  async getRevisions(workspaceId: string, scanId: string) {
+    const scan = await prisma.allergenScan.findUnique({ where: { workspaceId, id: scanId }, select: { id: true } });
+    if (!scan) throw new NotFoundException('Allergen scan was not found');
+    return prisma.labelRevision.findMany({
+      where: { workspaceId, scanId }, orderBy: { number: 'desc' },
+      include: { signer: { select: { displayName: true } }, evidence: {
+        orderBy: [{ sourceField: 'asc' }, { startOffset: 'asc' }, { id: 'asc' }],
+      } },
+    });
+  }
+
   async extractionStatus(workspaceId: string, id: string) {
     const scan = await prisma.allergenScan.findUnique({ where: { workspaceId, id }, select: { extractionStatus: true } });
     if (!scan) throw new NotFoundException('Allergen scan was not found');

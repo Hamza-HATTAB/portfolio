@@ -1,56 +1,32 @@
-import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { useEffect } from 'react';
-import 'react-native-reanimated';
+import { router, Stack } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Button, MobileRoot } from '@portfolio/mobile';
+import { sessionKey } from '@/src/lib/platformStorage';
+import { chrome, theme, useProductTheme } from '@/src/theme';
 
-import { useColorScheme } from '@/components/useColorScheme';
-
-export {
-  // Catch any errors thrown by the Layout component.
-  ErrorBoundary,
-} from 'expo-router';
-
-export const unstable_settings = {
-  // Ensure that reloading on `/modal` keeps a back button present.
-  anchor: '(tabs)',
-};
-
-// Prevent the splash screen from auto-hiding before asset loading is complete.
-SplashScreen.preventAutoHideAsync();
+export { ErrorBoundary } from 'expo-router';
+export const unstable_settings = { anchor: '(tabs)' };
 
 export default function RootLayout() {
-  const [loaded, error] = useFonts({
-    SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
-  });
-
-  // Expo Router uses Error Boundaries to catch errors in the navigation tree.
-  useEffect(() => {
-    if (error) throw error;
-  }, [error]);
-
-  useEffect(() => {
-    if (loaded) {
-      SplashScreen.hideAsync();
-    }
-  }, [loaded]);
-
-  if (!loaded) {
-    return null;
-  }
-
-  return <RootLayoutNav />;
-}
-
-function RootLayoutNav() {
-  const colorScheme = useColorScheme();
-
-  return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <Stack>
+  const productTheme = useProductTheme();
+  return <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bg }} edges={['top', 'left', 'right']}>
+    <StatusBar style="dark" />
+    <MobileRoot theme={productTheme} product="AllergenScan FR" sessionKey={sessionKey}>
+      <Stack screenOptions={{
+        contentStyle: { backgroundColor: theme.colors.bg },
+        headerStyle: chrome.header, headerTintColor: theme.colors.primary, headerBackVisible: false,
+        headerLeft: () => <Button label="Retour" onPress={() => {
+          if (router.canGoBack()) router.back();
+          else router.replace('/');
+        }} />,
+      }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="espace" options={{ title: 'Espace de travail' }} />
+        <Stack.Screen name="deliveries/[id]/capture" options={{ title: 'Photo de l’étiquette' }} />
+        <Stack.Screen name="labels/[id]/review" options={{ title: 'Revue de l’étiquette' }} />
+        <Stack.Screen name="labels/[id]/history" options={{ title: 'Révisions de l’étiquette' }} />
       </Stack>
-    </ThemeProvider>
-  );
+    </MobileRoot>
+  </SafeAreaView>;
 }

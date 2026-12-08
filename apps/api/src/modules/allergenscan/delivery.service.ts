@@ -1,12 +1,36 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import type { z } from 'zod';
 import type { AuthorizedWorkspaceRequest } from '../../auth/decorators';
+import { prisma } from '../../lib/prisma';
 import { allergenTransaction, auditAllergen, requireEstablishment } from './allergenscan.persistence';
 import type { deliverySchema } from './allergenscan.schemas';
 import { requireSupplier } from './supplier.service';
 
 @Injectable()
 export class DeliveryService {
+  async list(workspaceId: string, cursor?: string) {
+    const pageSize = 30;
+    const after = cursor ? await prisma.delivery.findFirst({
+      where: { id: cursor, workspaceId }, select: { id: true, receivedAt: true },
+    }) : null;
+    if (cursor && !after) throw new BadRequestException('Invalid delivery cursor');
+    const deliveries = await prisma.delivery.findMany({
+      where: { workspaceId, OR: after ? [
+        { receivedAt: { lt: after.receivedAt } }, { receivedAt: after.receivedAt, id: { lt: after.id } },
+      ] : undefined },
+      orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
+      take: pageSize + 1,
+      include: { supplier: true, establishment: true, lines: {
+        orderBy: { id: 'asc' }, include: { supplierProduct: true, scans: {
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1,
+          select: { id: true, extractionStatus: true },
+        } },
+      } },
+    });
+    const items = deliveries.slice(0, pageSize);
+    return { items, nextCursor: deliveries.length > pageSize ? items.at(-1)!.id : null };
+  }
+
   create(ctx: AuthorizedWorkspaceRequest, establishmentId: string, input: z.infer<typeof deliverySchema>) {
     return allergenTransaction(async (tx) => {
       const workspaceId = ctx.workspace.id;

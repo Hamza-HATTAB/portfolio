@@ -38,7 +38,23 @@ export const deliverySchema = z.object({
   }).strict()).min(1).max(200),
 }).strict();
 
-export const scanSchema = z.object({ assetId: id }).strict();
+export const deliveryQuerySchema = z.object({ cursor: id.optional() }).strict();
+export const labelPhotosSchema = z.array(z.object({
+  assetId: id,
+  kind: z.enum(['INGREDIENT', 'PRECAUTIONARY', 'LOT', 'DATE']),
+  orientation: z.number().int().min(1).max(8).nullable(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  region: z.object({
+    x: z.number().min(0).max(1), y: z.number().min(0).max(1),
+    w: z.number().positive().max(1), h: z.number().positive().max(1),
+  }).strict().refine(({ x, y, w, h }) => x + w <= 1 && y + h <= 1),
+}).strict()).min(1).max(4).refine((photos) =>
+  new Set(photos.map(({ kind }) => kind)).size === photos.length
+  && new Set(photos.map(({ assetId }) => assetId)).size === photos.length,
+);
+export const scanSchema = z.object({ assetId: id, photos: labelPhotosSchema.optional() }).strict()
+  .refine(({ assetId, photos }) => !photos || photos[0].assetId === assetId);
 export const scanQuerySchema = z.object({
   establishmentId: id.optional(),
   supplierId: id.optional(),
@@ -64,6 +80,7 @@ export const correctionSchema = z.object({
   correctedSections: sectionsSchema,
   dateWording: rawText(500).nullable().optional(),
   reason,
+  baseRevision: z.object({ id, version: z.number().int().positive() }).strict().optional(),
 }).strict();
 
 export const signSchema = z.object({

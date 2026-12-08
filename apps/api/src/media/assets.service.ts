@@ -170,6 +170,10 @@ export class AssetsService {
   }
 
   async view(id: string, workspaceId: string) {
+    return (await this.openVerified(id, workspaceId)).stream;
+  }
+
+  async openVerified(id: string, workspaceId: string) {
     const asset = await prisma.evidenceAsset.findUnique({ where: { id, workspaceId, status: 'READY' } });
     if (!asset?.mime || !asset.byteLength || !/^[a-f0-9-]{36}$/.test(asset.objectKey)) {
       throw new NotFoundException('Evidence content was not found');
@@ -179,7 +183,10 @@ export class AssetsService {
         if (error.code === 'ENOENT') throw new NotFoundException('Evidence content was not found');
         throw error;
       });
-    return new StreamableFile(file.createReadStream(), { type: asset.mime, length: asset.byteLength });
+    return {
+      stream: new StreamableFile(file.createReadStream(), { type: asset.mime, length: asset.byteLength }),
+      sha256: asset.sha256,
+    };
   }
 
   private async removeUnclaimedFile(path: string) {

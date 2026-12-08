@@ -38,6 +38,7 @@ export class ShelfReviewService {
         id: true, bayCode: true, bayId: true, assetId: true, capturedAt: true, coverage: true,
         extractionStatus: true, reviewStatus: true, version: true, createdAt: true, updatedAt: true,
         reviewedById: true, reviewedAt: true, _count: { select: { observations: true, findings: true, tasks: true } },
+        bay: { select: { store: { select: { timeZone: true } } } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });

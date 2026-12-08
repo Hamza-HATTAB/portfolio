@@ -9,7 +9,7 @@ import { prisma } from '../../lib/prisma';
 import { extractStructuredVision } from '../../lib/vision';
 import { AssetsService } from '../../media/assets.service';
 import { auditAllergen } from './allergenscan.persistence';
-import { visionLabelSchema } from './allergenscan.schemas';
+import { labelPhotosSchema, visionLabelSchema } from './allergenscan.schemas';
 import { createLabelEvidence } from './label-evidence';
 
 export const LABEL_EXTRACTION_JOB = 'allergen.label.extract';
@@ -23,9 +23,10 @@ export class LabelExtractionProcessor {
     private readonly events: OperationEventsService,
   ) {}
 
-  async submit(ctx: AuthorizedWorkspaceRequest, deliveryLineId: string, assetId: string, header?: string) {
+  async submit(ctx: AuthorizedWorkspaceRequest, deliveryLineId: string, assetId: string, header?: string,
+    photos?: z.infer<typeof labelPhotosSchema>) {
     const workspaceId = ctx.workspace.id;
-    const input = { deliveryLineId, assetId };
+    const input = { deliveryLineId, assetId, ...(photos && { photos }) };
     const inputHash = hashJson(input);
     const key = header === undefined ? inputHash : requireIdempotencyKey(header);
     let notify: (() => Promise<void>) | undefined;
@@ -34,14 +35,22 @@ export class LabelExtractionProcessor {
     }, async (tx) => {
       const line = await tx.deliveryLine.findUnique({ where: { workspaceId, id: deliveryLineId } });
       if (!line) throw new NotFoundException('Delivery line was not found');
-      const asset = await tx.evidenceAsset.findUnique({ where: { workspaceId, id: assetId } });
-      if (!asset) throw new NotFoundException('Evidence asset was not found');
-      if (asset.status !== 'READY' || !asset.sha256) throw new ConflictException('Evidence asset is not ready');
-      if (!imageMime.safeParse(asset.mime).success) throw new BadRequestException('Evidence must be an image');
+      const assetIds = photos?.map((photo) => photo.assetId) ?? [assetId];
+      const assets = await tx.evidenceAsset.findMany({ where: { workspaceId, id: { in: assetIds } } });
+      if (assets.length !== assetIds.length) throw new NotFoundException('Evidence asset was not found');
+      if (assets.some((asset) => asset.status !== 'READY' || !asset.sha256)) {
+        throw new ConflictException('Evidence asset is not ready');
+      }
+      if (assets.some((asset) => asset.product !== 'allergen' || !imageMime.safeParse(asset.mime).success)) {
+        throw new BadRequestException('Evidence must be an AllergenScan image');
+      }
+      if (assets.reduce((total, asset) => total + (asset.byteLength ?? 0), 0) > 14 * 1024 * 1024) {
+        throw new BadRequestException('Combined label images must not exceed 14 MiB');
+      }
 
       const scan = await tx.allergenScan.create({ data: {
         workspaceId, establishmentId: line.establishmentId, deliveryLineId, assetId, source: 'ASSET_VISION',
-        rawSections: {}, rulesetVersion: ANNEX_II_RULESET_VERSION,
+        rawSections: {}, photos, rulesetVersion: ANNEX_II_RULESET_VERSION,
       } });
       await tx.outboxEvent.create({ data: {
         workspaceId, type: LABEL_EXTRACTION_JOB, aggregateId: scan.id, aggregateVersion: 1, payload: { input, inputHash },
@@ -60,9 +69,7 @@ export class LabelExtractionProcessor {
     const started = await prisma.$transaction(async (tx) => {
       const { status } = await lockAllergenScan(tx, workspaceId, operationId);
       if (isTerminalOperation(status)) return;
-      const scan = await tx.allergenScan.findUniqueOrThrow({
-        where, include: { asset: { select: { mime: true } } },
-      });
+      const scan = await tx.allergenScan.findUniqueOrThrow({ where });
       if (status === 'RUNNING') return { scan };
       await tx.allergenScan.update({ where, data: { extractionStatus: 'RUNNING' } });
       const event = await this.events.appendEvent(tx, workspaceId, operationId, 'started', { status: 'RUNNING' }, 'allergen');
@@ -71,18 +78,25 @@ export class LabelExtractionProcessor {
     if (!started) return;
     await started.notify?.();
 
-    const mimeType = imageMime.parse(started.scan.asset.mime);
-    const image = await this.assets.view(started.scan.assetId, workspaceId);
-    const chunks: Buffer[] = [];
-    for await (const chunk of image.getStream()) chunks.push(Buffer.from(chunk));
+    const photos = started.scan.photos === null ? null : labelPhotosSchema.parse(started.scan.photos);
+    const images = await Promise.all((photos?.map(({ assetId }) => assetId) ?? [started.scan.assetId]).map(async (id) => {
+      const image = await this.assets.view(id, workspaceId);
+      const mimeType = imageMime.parse(image.getHeaders().type);
+      const chunks: Buffer[] = [];
+      for await (const chunk of image.getStream()) chunks.push(Buffer.from(chunk));
+      return { imageBase64: Buffer.concat(chunks).toString('base64'), mimeType };
+    }));
     const { data, source } = await extractStructuredVision({
-      imageBase64: Buffer.concat(chunks).toString('base64'), mimeType,
+      ...images[0], additionalImages: images.slice(1),
       schema: visionLabelSchema, signal: AbortSignal.timeout(45_000),
       prompt: 'Transcribe only text visible on this French product label. Return productName, ingredientsTextFr, '
         + 'precautionaryTextFr, otherTextFr, and dateWording. Keep the original spelling, line breaks, and punctuation. '
         + 'Keep precautionary statements such as "Peut contenir" and "Traces éventuelles" separate from ingredients. '
         + 'For dateWording transcribe the date with its original introductory words or abbreviation if visible. '
-        + 'Leave unreadable or absent fields null. Do not infer a date, allergen, missing words, or a concentration.',
+        + 'Leave unreadable or absent fields null. Do not infer a date, allergen, missing words, or a concentration.'
+        + (photos ? ` Photos in order: ${photos.map(({ kind, region, orientation }) =>
+          `${kind} (region ${JSON.stringify(region)}, EXIF orientation ${orientation ?? 'unknown'})`).join(', ')}. `
+          + 'Region coordinates are relative to the displayed image. A lot reference goes in otherTextFr.' : ''),
       fallback: () => { throw new Error('Label vision extraction unavailable or invalid'); },
     });
     const sections = {

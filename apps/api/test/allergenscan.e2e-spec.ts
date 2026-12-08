@@ -388,6 +388,60 @@ test('AllergenScan FR custody, label revisions, matrix asOf, and affected dishes
   assert.ok(asOfCsv.raw.includes('"1"'));
   assert.ok(!asOfCsv.raw.includes('sésame'));
 
+  const receptionQueue = await req(`${base}/allergen/deliveries`);
+  assert.equal(receptionQueue.status, 200);
+  assert.deepEqual(receptionQueue.body.items.map((item: { lines: { lotCode: string }[] }) => item.lines[0].lotCode),
+    ['LOT-BRIOCHE-B', 'LOT-BRIOCHE-A']);
+
+  // Sign revB first, then another reviewer creates a successor revision; a stale ETag cannot sign the old revision.
+  const signedRevB = await req(`${base}/allergen/label-revisions/${unsignedRevB.body.id}/sign`, {
+    method: 'POST', headers: { 'If-Match': unsignedRevB.headers.get('etag')! },
+    body: JSON.stringify({
+      decisions: unsignedRevB.body.evidence.map(({ id }: { id: string }) => ({ evidenceId: id, decision: 'CONFIRMED' })),
+      dateDecision: 'NOT_APPLICABLE',
+      reason: 'Date imprimée sur le carton',
+    }),
+  });
+  assert.equal(signedRevB.status, 200);
+  const amendment = await req(`${base}/allergen/scans/${scanB.id}/revisions`, {
+    method: 'POST',
+    body: JSON.stringify({
+      correctedSections: { ingredientsTextFr: 'Farine de blé, beurre.' },
+      reason: 'Vérification du second lot',
+      baseRevision: { id: signedRevB.body.id, version: signedRevB.body.version },
+    }),
+  });
+  assert.equal(amendment.status, 201);
+  const staleSign = await req(`${base}/allergen/label-revisions/${unsignedRevB.body.id}/sign`, {
+    method: 'POST', headers: { 'If-Match': unsignedRevB.headers.get('etag')! },
+    body: JSON.stringify({
+      decisions: unsignedRevB.body.evidence.map(({ id }: { id: string }) => ({ evidenceId: id, decision: 'CONFIRMED' })),
+      dateDecision: 'ACCEPTED',
+    }),
+  });
+  assert.equal(staleSign.status, 412);
+  const history = await req(`${base}/allergen/scans/${scanB.id}/revisions`);
+  assert.equal(history.status, 200);
+  assert.deepEqual(history.body.map(({ id }: { id: string }) => id), [amendment.body.id, unsignedRevB.body.id]);
+
+  const tracePhoto = await prisma.evidenceAsset.create({ data: {
+    workspaceId: workspace, product: 'allergen', mime: 'image/png', objectKey: randomUUID(),
+    sha256: 'b'.repeat(64), byteLength: 128, status: 'READY', createdById: owner.id,
+  } });
+  const photos = [
+    { assetId: asset.id, kind: 'INGREDIENT', orientation: 6, width: 300, height: 400, region: { x: 0, y: 0, w: 1, h: 1 } },
+    { assetId: tracePhoto.id, kind: 'PRECAUTIONARY', orientation: 1, width: 400, height: 300, region: { x: 0, y: 0, w: 1, h: 1 } },
+  ];
+  const capturePath = `${base}/allergen/delivery-lines/${deliv1.body.lines[0].id}/scans`;
+  const capture = await req(capturePath, {
+    method: 'POST', headers: { 'Idempotency-Key': 'mobile-label-capture' },
+    body: JSON.stringify({ assetId: asset.id, photos }),
+  });
+  assert.equal(capture.status, 202);
+  const storedCapture = await req(`${base}/allergen/scans/${capture.body.id}`);
+  assert.equal(storedCapture.status, 200);
+  assert.deepEqual(storedCapture.body.scan.photos, photos);
+
   // Foreign workspace isolation check
   const crossWs = await req(`${foreignBase}/allergen/establishments`, {}, bearer(ownerSubject));
   assert.equal(crossWs.status, 403);

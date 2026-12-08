@@ -9,9 +9,13 @@ export function computeBase64Sha256(base64Payload: string): string {
   return createHash('sha256').update(buf).digest('hex');
 }
 
-export async function extractStructuredVision<T>(params: {
+type VisionImage = {
   imageBase64: string;
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+};
+
+export async function extractStructuredVision<T>(params: VisionImage & {
+  additionalImages?: VisionImage[];
   prompt: string;
   schema: z.ZodSchema<T>;
   fallback: () => T;
@@ -23,7 +27,6 @@ export async function extractStructuredVision<T>(params: {
   }
 
   try {
-    const clean = params.imageBase64.replace(/^data:[^;]+;base64,/, '');
     const model = new ChatGoogleGenerativeAI({
       apiKey,
       model: 'gemini-3.5-flash-lite',
@@ -33,10 +36,10 @@ export async function extractStructuredVision<T>(params: {
     const msg = new HumanMessage({
       content: [
         { type: 'text', text: params.prompt },
-        {
-          type: 'image_url',
-          image_url: { url: `data:${params.mimeType};base64,${clean}` },
-        },
+        ...[params, ...(params.additionalImages ?? [])].map(({ imageBase64, mimeType }) => ({
+          type: 'image_url' as const,
+          image_url: { url: `data:${mimeType};base64,${imageBase64.replace(/^data:[^;]+;base64,/, '')}` },
+        })),
       ],
     });
 

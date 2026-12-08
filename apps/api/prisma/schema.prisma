@@ -585,6 +585,7 @@ model Delivery {
   @@unique([id, supplierId, establishmentId, workspaceId])
   @@unique([workspaceId, establishmentId, supplierId, deliveryRef], map: "Delivery_workspace_establishment_supplier_ref_key")
   @@index([workspaceId, supplierId, receivedAt])
+  @@index([workspaceId, receivedAt, id])
 }
 
 model DeliveryLine {
@@ -613,6 +614,7 @@ model AllergenScan {
   establishmentId   String
   deliveryLineId    String
   assetId           String
+  photos            Json?
   source            String
   extractionStatus  LabelExtractionStatus @default(QUEUED)
   rawSections       Json

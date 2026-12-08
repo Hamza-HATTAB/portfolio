@@ -27,6 +27,9 @@ export class LabelReviewService {
       const latest = await tx.labelRevision.findFirst({
         where: { workspaceId, scanId }, orderBy: { number: 'desc' },
       });
+      if (input.baseRevision && (latest?.id !== input.baseRevision.id || latest.version !== input.baseRevision.version)) {
+        throw new PreconditionFailedException('The current label revision has changed');
+      }
       const dateWording = input.dateWording === undefined ? scan.dateWording : input.dateWording;
       const parsedDate = parseLabelDateFr(dateWording);
       const nextNumber = (latest?.number ?? 0) + 1;
@@ -75,6 +78,10 @@ export class LabelReviewService {
         include: { evidence: true },
       });
       if (!revision) throw new NotFoundException('Label revision was not found');
+      const current = await tx.labelRevision.findFirst({
+        where: { workspaceId, scanId: revision.scanId }, orderBy: { number: 'desc' }, select: { id: true },
+      });
+      if (current?.id !== revisionId) throw new PreconditionFailedException('The current label revision has changed');
       if (revision.status === 'SIGNED') throw new ConflictException('Signed label revisions are immutable');
       if (revision.version !== expectedVersion) {
         throw new PreconditionFailedException(`ETag mismatch: expected version ${revision.version}`);
