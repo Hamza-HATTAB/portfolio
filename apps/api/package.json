@@ -12,10 +12,13 @@
     "prisma:migrate": "prisma migrate deploy",
     "typecheck": "tsc --noEmit",
     "test:x1": "node --test dist/test/x1-workspace.e2e-spec.js",
-    "test:x2": "node --test dist/test/x2-jobs.e2e-spec.js",
+    "test:x2": "node --test dist/test/x4-concurrency-sse.e2e-spec.js",
     "test:geo": "node --test dist/test/georadar.e2e-spec.js",
     "test:rayon": "node --test dist/test/rayonpulse.e2e-spec.js",
-    "test:allergen": "node --test dist/test/allergenscan.e2e-spec.js"
+    "test:allergen": "node --test dist/test/allergenscan.e2e-spec.js",
+    "test:e2e": "node scripts/test-e2e.mjs",
+    "bench:prepare": "node ../../bench/prepare.ts",
+    "bench:verify": "node ../../bench/verify-invariants.ts"
   },
   "dependencies": {
     "@langchain/core": "^1.0.0",
@@ -36,6 +39,7 @@
     "pg": "^8.13.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
+    "sharp": "0.35.6",
     "zod": "^3.24.2"
   },
   "devDependencies": {

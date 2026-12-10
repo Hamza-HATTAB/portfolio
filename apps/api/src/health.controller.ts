@@ -22,9 +22,14 @@ export class HealthController {
 
   @Get('ready')
   async ready() {
+    const started = performance.now();
     const query = { text: 'SELECT 1', query_timeout: 1500 };
     const [postgres, redis] = await Promise.allSettled([
-      pgPool.query(query),
+      pgPool.query(query).finally(() => {
+        if (process.env.PORTFOLIO_TELEMETRY === 'true') {
+          console.log(JSON.stringify({ event: 'dependency_probe', dependency: 'postgres', latencyMs: Math.round(performance.now() - started) }));
+        }
+      }),
       this.redis.readyClient?.ping(),
     ]);
     const checks = {

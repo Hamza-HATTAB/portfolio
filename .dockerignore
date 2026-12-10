@@ -13,3 +13,10 @@
 **/var/evidence
 apps/api/src/generated
 **/*.tsbuildinfo
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.jks
+bench/.run
+bench/results

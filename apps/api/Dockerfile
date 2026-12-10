@@ -25,9 +25,18 @@ RUN pnpm build:contracts \
 FROM workspace AS production-deps
 RUN pnpm --filter api... install --prod --frozen-lockfile
 
+FROM build AS migration
+WORKDIR /app/apps/api
+COPY apps/api/scripts/release-db.cjs ./scripts/release-db.cjs
+USER node
+CMD ["sh", "-c", "pnpm prisma:migrate && node scripts/release-db.cjs"]
+
 FROM base AS runtime
 ENV NODE_ENV=production
-COPY --from=production-deps /app/ /app/
+COPY --from=production-deps /app/node_modules ./node_modules
+COPY --from=production-deps /app/apps/api/node_modules ./apps/api/node_modules
+COPY --from=production-deps /app/apps/api/package.json ./apps/api/package.json
+COPY --from=production-deps /app/packages/contracts/package.json ./packages/contracts/package.json
 COPY --from=build /app/packages/contracts/dist ./packages/contracts/dist
 COPY --from=build /app/apps/api/dist/src ./apps/api/dist/src
 WORKDIR /app/apps/api

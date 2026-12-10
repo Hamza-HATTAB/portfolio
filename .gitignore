@@ -10,3 +10,7 @@ apps/api/src/generated/
 apps/*/dist/
 packages/*/dist/
 var/evidence/
+
+# Local benchmark database identity and short-lived test tokens
+/bench/.run/
+/bench/results/

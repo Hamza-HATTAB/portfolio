@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
+import sharp from 'sharp';
 import type { INestApplicationContext } from '@nestjs/common';
 
 const issuer = 'urn:portfolio:rayon-test';
@@ -178,21 +179,39 @@ test('RayonPulse workspace capture, reviews, and accountable tasks', { timeout: 
   await post(promoPath, { ...promotion, endsAt: start }, 400);
   assert.equal((await api(promoPath)).length, 1);
 
-  const image = Buffer.from('89504e470d0a1a0a00', 'hex');
-  const loyaltyImage = Buffer.from('89504e470d0a1a0a01', 'hex');
+  const png = (width: number, height: number, background: string) =>
+    sharp({ create: { width, height, channels: 3, background } }).png().toBuffer();
+  const image = await png(2, 2, '#ff0000');
+  const loyaltyImage = await png(2, 2, '#0000ff');
+  const timedOutImage = await png(2, 2, '#ffff00');
+  const oversized = await png(4100, 4100, '#ffffff');
   const reserve = (workspaceRoot: string) => post(`${workspaceRoot}/assets`, {
     product: 'rayonpulse', mime: 'image/png', byteLength: image.length,
   });
   const asset = await reserve(root);
   const pending = await reserve(root);
-  const loyaltyAsset = await reserve(root);
+  const loyaltyAsset = await post(`${root}/assets`, {
+    product: 'rayonpulse', mime: 'image/png', byteLength: loyaltyImage.length,
+  });
   const foreignAsset = await reserve(`/v1/workspaces/${foreign}`);
+  const timedOutAsset = await post(`${root}/assets`, {
+    product: 'rayonpulse', mime: 'image/png', byteLength: timedOutImage.length,
+  });
+  const oversizedAsset = await post(`${root}/assets`, {
+    product: 'rayonpulse', mime: 'image/png', byteLength: oversized.length,
+  });
+  await api(pending.uploadUrl, 422, { method: 'PUT', body: Buffer.alloc(image.length) });
+  await api(oversizedAsset.uploadUrl, 422, { method: 'PUT', body: oversized });
+  await api(timedOutAsset.uploadUrl, 200, { method: 'PUT', body: timedOutImage });
   await api(asset.uploadUrl, 200, { method: 'PUT', body: image });
   await api(loyaltyAsset.uploadUrl, 200, { method: 'PUT', body: loyaltyImage });
 
   const observed = { rawText: 'Café Moulu', ean13, packText: '100g', shelfCents: 399, facings: 2 };
   const extract = t.mock.method(vision, 'extractStructuredVision', async (parameters: Parameters<typeof vision.extractStructuredVision>[0]) => {
     assert.equal(parameters.mimeType, 'image/png');
+    if (parameters.imageBase64 === timedOutImage.toString('base64')) {
+      throw new DOMException('Fixture provider timed out', 'TimeoutError');
+    }
     const loyalty = parameters.imageBase64 === loyaltyImage.toString('base64');
     if (!loyalty) assert.equal(parameters.imageBase64, image.toString('base64'));
     const items = loyalty ? [{
@@ -206,6 +225,10 @@ test('RayonPulse workspace capture, reviews, and accountable tasks', { timeout: 
   await api(`${rayon}/bays/${bay.id}/audits`, 400, { method: 'POST', body: capture });
   await submit(bay.id, { ...capture, assetId: pending.id }, randomUUID(), 409);
   await submit(bay.id, { ...capture, assetId: foreignAsset.id }, randomUUID(), 404);
+  await submit(bay.id, { ...capture, assetId: randomUUID() }, randomUUID(), 404);
+  await submit(bay.id, { ...capture, assetId: oversizedAsset.id }, randomUUID(), 409);
+  assert.equal(await prisma.shelfAudit.count({ where: { workspaceId: workspace } }), 0);
+  assert.equal(await prisma.shelfFinding.count({ where: { workspaceId: workspace } }), 0);
   const captureKey = randomUUID();
   const partial = await submit(bay.id, capture, captureKey);
   assert.equal(partial.status, 'QUEUED');
@@ -239,6 +262,13 @@ test('RayonPulse workspace capture, reviews, and accountable tasks', { timeout: 
   const payload = extractionOutbox.payload as { inputHash: string; input: unknown };
   await worker.get(ShelfExtractionProcessor).run({ ...payload, workspaceId: workspace, operationId: partial.id });
   assert.equal(extract.mock.callCount(), 4);
+  const failed = await submit(bay.id, { ...capture, assetId: timedOutAsset.id, coverage: 'FULL_BAY' });
+  assert.deepEqual(eventTypes(await api(failed.eventsUrl)), ['queued', 'started', 'failed']);
+  const failure = await api(failed.statusUrl);
+  assert.equal(failure.extractionStatus, 'FAILED');
+  assert.equal(failure.reviewStatus, 'UNAVAILABLE');
+  assert.deepEqual(failure.findings, []);
+  assert.deepEqual(failure.observations, []);
   assert.deepEqual(await api(`${rayon}/tasks`), []);
 
   const partialResponse = await request(partial.statusUrl);
@@ -259,7 +289,7 @@ test('RayonPulse workspace capture, reviews, and accountable tasks', { timeout: 
   assert.equal(fullAudit.findings.filter((item: { issue: string }) => item.issue === 'NOT_OBSERVED').length, 1);
   await api(partial.statusUrl.replace(workspace, foreign), 404);
   await api(partial.eventsUrl.replace(workspace, foreign), 404);
-  assert.equal((await api(`${rayon}/audits`)).length, 4);
+  assert.equal((await api(`${rayon}/audits`)).length, 5);
 
   const reviewPath = `${partial.statusUrl}/reviews`;
   const confirm = { decisions: [{ findingId: finding.id, outcome: 'CONFIRMED', action: 'FIX_PRICE' }] };
@@ -274,13 +304,15 @@ test('RayonPulse workspace capture, reviews, and accountable tasks', { timeout: 
   const keyB = randomUUID();
   const review = (key: string, version = '"1"', body = confirm) =>
     request(reviewPath, { method: 'POST', key, version, body });
-  const [first, second] = await Promise.all([review(keyA), review(keyB)]);
+  const alternate = { decisions: [{ ...confirm.decisions[0], reason: 'Verified against the photographed tag' }] };
+  const [first, second] = await Promise.all([review(keyA), review(keyB, '"1"', alternate)]);
   assert.deepEqual([first.status, second.status].sort(), [200, 412]);
   const winner = first.status === 200 ? first : second;
   const winnerKey = first.status === 200 ? keyA : keyB;
   assert.equal(winner.headers.get('etag'), '"2"');
-  assert.deepEqual((await review(winnerKey)).body, winner.body);
-  assert.equal((await review(winnerKey, '"2"')).status, 409);
+  const winnerBody = first.status === 200 ? confirm : alternate;
+  assert.deepEqual((await review(winnerKey, '"1"', winnerBody)).body, winner.body);
+  assert.equal((await review(winnerKey, '"2"', winnerBody)).status, 409);
   assert.equal((await review(randomUUID(), '"2"')).status, 409);
   const [task] = await api(`${rayon}/tasks`);
   assert.equal(task.status, 'OPEN');
@@ -290,6 +322,7 @@ test('RayonPulse workspace capture, reviews, and accountable tasks', { timeout: 
   assert.equal(updated.reviewedById, owner.id);
   assert.equal(updated.findings[0].decidedById, owner.id);
   assert.ok(updated.findings[0].decidedAt);
+  assert.equal(updated.findings[0].decisionReason ?? null, winnerBody === alternate ? alternate.decisions[0].reason : null);
   const auditLog = await prisma.auditEvent.findFirstOrThrow({
     where: { workspaceId: workspace, entityId: partial.id, action: 'rayon.audit.review' },
   });
@@ -347,4 +380,17 @@ test('RayonPulse workspace capture, reviews, and accountable tasks', { timeout: 
   assert.equal(row.expectedCents, 349);
   assert.equal(row.observedCents, 399);
   await api(`${rayon}/tasks/export?format=pdf`, 400);
+  const outsiderAuth = bearer(foreignSubject);
+  for (const path of [partial.statusUrl, partial.eventsUrl, `${rayon}/audits`, `${rayon}/tasks/export?format=json`,
+    `${root}/assets/${asset.id}/view`]) {
+    await api(path, 403, { auth: outsiderAuth });
+  }
+  await api(taskPath, 403, { auth: outsiderAuth, method: 'PATCH', body: { status: 'OPEN' } });
+  assert.deepEqual(await api(`${otherRayon}/tasks/export?format=json`, 200, { auth: outsiderAuth }), []);
+  await prisma.membership.update({
+    where: { workspaceId_userId: { workspaceId: workspace, userId: operator.id } },
+    data: { revokedAt: new Date() },
+  });
+  await api(partial.statusUrl, 403, { auth: operatorAuth });
+  await api(partial.eventsUrl, 403, { auth: operatorAuth });
 });

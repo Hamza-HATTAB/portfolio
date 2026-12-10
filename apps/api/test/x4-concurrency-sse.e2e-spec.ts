@@ -37,11 +37,11 @@ function parseEvents(text: string): StreamEvent[] {
   });
 }
 
-test('Packet X2 workspace jobs', { timeout: 45_000 }, async (t) => {
-  assert.ok(process.env.X2_TEST_DATABASE_URL, 'Set X2_TEST_DATABASE_URL to a migrated test database');
-  assert.ok(process.env.X2_TEST_REDIS_URL, 'Set X2_TEST_REDIS_URL to an isolated test Redis database');
-  process.env.DATABASE_URL = process.env.X2_TEST_DATABASE_URL;
-  process.env.REDIS_URL = process.env.X2_TEST_REDIS_URL;
+test('X4 concurrent admission and cross-replica SSE', { timeout: 45_000 }, async (t) => {
+  assert.ok(process.env.X4_TEST_DATABASE_URL, 'Set X4_TEST_DATABASE_URL to a migrated test database');
+  assert.ok(process.env.X4_TEST_REDIS_URL, 'Set X4_TEST_REDIS_URL to an isolated test Redis database');
+  process.env.DATABASE_URL = process.env.X4_TEST_DATABASE_URL;
+  process.env.REDIS_URL = process.env.X4_TEST_REDIS_URL;
   process.env.AUTH_JWT_ISSUER = issuer;
   process.env.AUTH_JWT_SECRET = secret;
   process.env.AUTH_JWT_AUDIENCE = 'portfolio-api';
@@ -51,6 +51,7 @@ test('Packet X2 workspace jobs', { timeout: 45_000 }, async (t) => {
   const { createApiApp } = await import('../src/api-app');
   const { prisma, pgPool } = await import('../src/lib/prisma');
   const { RedisService } = await import('../src/lib/redis.service');
+  const { OperationEventsService } = await import('../src/jobs/operation-events.service');
   const { BudgetService } = await import('../src/jobs/budget.service');
   const { startWorker } = await import('../src/worker');
   const replicaA = await createApiApp();
@@ -109,9 +110,9 @@ test('Packet X2 workspace jobs', { timeout: 45_000 }, async (t) => {
     });
 
   let operationId: string;
-  await t.test('24 concurrent requests commit one operation, reservation, and outbox row', async () => {
+  await t.test('50 concurrent requests commit one operation, reservation, and outbox row', async () => {
     const key = randomUUID();
-    const replies = await Promise.all(Array.from({ length: 24 }, (_, index) =>
+    const replies = await Promise.all(Array.from({ length: 50 }, (_, index) =>
       enqueue(index % 2 === 0 ? baseA : baseB, workspaceId, key),
     ));
     const bodies = await Promise.all(replies.map((response) => response.json()));
@@ -187,6 +188,11 @@ test('Packet X2 workspace jobs', { timeout: 45_000 }, async (t) => {
     assert.equal(crossWorkspace.status, 404);
     await crossWorkspace.text();
 
+    const eventsA = replicaA.get(OperationEventsService);
+    const eventsB = replicaB.get(OperationEventsService);
+    const baseline = eventsA.streamActivity();
+    assert.deepEqual(baseline, { heartbeatTimers: 0, watchers: 0 });
+    assert.deepEqual(eventsB.streamActivity(), baseline);
     const early = new AbortController();
     try {
       const response = await fetch(baseA + eventPath, {
@@ -204,17 +210,22 @@ test('Packet X2 workspace jobs', { timeout: 45_000 }, async (t) => {
       }
       assert.deepEqual(parseEvents(text), [{ id: 1, type: 'queued' }]);
       await until(async () => await countSubscribers() === 1, 'Replica A never subscribed');
+      assert.deepEqual(eventsA.streamActivity(), { heartbeatTimers: 1, watchers: 1 });
     } finally {
       early.abort();
     }
     await until(async () => await countSubscribers() === 0, 'Early close left a Redis subscription');
 
+    assert.deepEqual(eventsA.streamActivity(), baseline);
+    worker = await startWorker();
+    await until(async () => (await prisma.scanRun.findUniqueOrThrow({
+      where: { id: operationId },
+    })).status === 'COMPLETE', 'Separate worker did not commit terminal state');
+
     const reconnect = await fetch(baseB + eventPath, {
       headers: { ...streamHeaders, 'Last-Event-ID': '1' }, signal: AbortSignal.timeout(10_000),
     });
     assert.equal(reconnect.status, 200);
-    await until(async () => await countSubscribers() === 1, 'Replica B never subscribed');
-    worker = await startWorker();
     const missed = [{ id: 2, type: 'started' }, { id: 3, type: 'completed' }];
     assert.deepEqual(parseEvents(await reconnect.text()), missed);
     await until(async () => await countSubscribers() === 0, 'Terminal event left a Redis subscription');
@@ -230,6 +241,15 @@ test('Packet X2 workspace jobs', { timeout: 45_000 }, async (t) => {
     });
     assert.equal(upToDate.status, 200);
     assert.deepEqual(parseEvents(await upToDate.text()), []);
+
+    const detail = await fetch(baseB + `${operations(workspaceId)}/${operationId}`, { headers: streamHeaders });
+    assert.equal(detail.status, 200);
+    const terminal = await detail.json();
+    assert.equal(terminal.id, operationId);
+    assert.equal(terminal.status, 'COMPLETE');
+    assert.ok(terminal.finishedAt);
+    assert.deepEqual(eventsA.streamActivity(), baseline);
+    assert.deepEqual(eventsB.streamActivity(), baseline);
 
     const where = { workspaceId, operationId };
     const recorded = await prisma.operationEvent.findMany({ where, orderBy: { seq: 'asc' } });

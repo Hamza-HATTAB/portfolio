@@ -8,10 +8,13 @@ import { mkdir, open, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Request } from 'express';
 import { z } from 'zod';
+import sharp from 'sharp';
+import { BlobEvidence } from './blob-evidence';
 import type { Principal } from '../auth/decorators';
 import { prisma } from '../lib/prisma';
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_DECODE_PIXELS = 16_000_000;
 const UPLOAD_TTL_MS = 15 * 60 * 1000;
 
 export const createAssetSchema = z.object({
@@ -68,6 +71,8 @@ interface AssetContext {
 @Injectable()
 export class AssetsService {
   private readonly directory = resolve(process.env.EVIDENCE_STORAGE_DIR || './var/evidence');
+  private readonly blob = process.env.EVIDENCE_BLOB_CONTAINER_URL
+    ? new BlobEvidence(process.env.EVIDENCE_BLOB_CONTAINER_URL) : undefined;
   private readonly logger = new Logger(AssetsService.name);
 
   async create(input: z.infer<typeof createAssetSchema>, { workspaceId, principal, requestId }: AssetContext) {
@@ -119,21 +124,21 @@ export class AssetsService {
     if (!verifiedMime || verifiedMime !== asset.mime) {
       throw new UnprocessableEntityException('Image bytes do not match the declared MIME type');
     }
+    const dimensions = await this.decodeDimensions(content);
     const sha256 = createHash('sha256').update(content).digest('hex');
     const objectKey = randomUUID();
-    const path = join(this.directory, objectKey);
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await writeFile(path, content, { flag: 'wx', mode: 0o600, flush: true }).catch(async (error) => {
-      if (error.code !== 'EEXIST') await this.removeUnclaimedFile(path);
-      throw error;
-    });
+    if (this.blob) {
+      await this.blob.write(objectKey, content, verifiedMime);
+    } else {
+      await this.storeLocal(objectKey, content);
+    }
 
     let result: 'READY' | 'CONFLICT' | 'EXPIRED';
     try {
       result = await prisma.$transaction(async (tx) => {
         const updated = await tx.evidenceAsset.updateMany({
           where: { id, workspaceId, status: 'PENDING', expiresAt: { gt: new Date() } },
-          data: { objectKey, status: 'READY', sha256, mime: verifiedMime, byteLength: content.length },
+          data: { ...dimensions, objectKey, status: 'READY', sha256, mime: verifiedMime, byteLength: content.length },
         });
         if (!updated.count) {
           const current = await tx.evidenceAsset.findUnique({ where: { id, workspaceId } });
@@ -162,7 +167,7 @@ export class AssetsService {
     }
 
     if (result !== 'READY') {
-      await this.removeUnclaimedFile(path);
+      await this.removeUnclaimedObject(objectKey);
       if (result === 'EXPIRED') throw new PreconditionFailedException('Upload reservation has expired');
       throw new ConflictException('Evidence content is already stored');
     }
@@ -178,20 +183,50 @@ export class AssetsService {
     if (!asset?.mime || !asset.byteLength || !/^[a-f0-9-]{36}$/.test(asset.objectKey)) {
       throw new NotFoundException('Evidence content was not found');
     }
-    const file = await open(join(this.directory, asset.objectKey), constants.O_RDONLY | constants.O_NOFOLLOW)
-      .catch((error) => {
-        if (error.code === 'ENOENT') throw new NotFoundException('Evidence content was not found');
-        throw error;
-      });
+    const content = this.blob ? await this.blob.open(asset.objectKey) : await this.openLocal(asset.objectKey);
+    if (!content) throw new NotFoundException('Evidence content was not found');
     return {
-      stream: new StreamableFile(file.createReadStream(), { type: asset.mime, length: asset.byteLength }),
+      stream: new StreamableFile(content, { type: asset.mime, length: asset.byteLength }),
       sha256: asset.sha256,
     };
   }
 
-  private async removeUnclaimedFile(path: string) {
-    await unlink(path).catch((error) => {
-      if (error.code !== 'ENOENT') this.logger.warn('Could not remove an unclaimed evidence file');
+  private async decodeDimensions(content: Buffer) {
+    try {
+      const image = sharp(content, { limitInputPixels: MAX_DECODE_PIXELS, failOn: 'error' });
+      const { width, height, pages } = await image.metadata();
+      if (!width || !height || width * height > MAX_DECODE_PIXELS || (pages ?? 1) !== 1) {
+        throw new Error('Invalid image dimensions or frame count');
+      }
+      await image.resize(1, 1, { fit: 'fill', fastShrinkOnLoad: false }).toBuffer();
+      return { width, height };
+    } catch {
+      throw new UnprocessableEntityException('Image could not be decoded within the supported limits');
+    }
+  }
+
+  private async storeLocal(key: string, content: Buffer) {
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    await writeFile(join(this.directory, key), content, { flag: 'wx', mode: 0o600, flush: true }).catch(async (error) => {
+      if (error.code !== 'EEXIST') await this.removeUnclaimedObject(key);
+      throw error;
     });
+  }
+
+  private async openLocal(key: string) {
+    const file = await open(join(this.directory, key), constants.O_RDONLY | constants.O_NOFOLLOW).catch((error) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    return file?.createReadStream();
+  }
+
+  private async removeUnclaimedObject(key: string) {
+    try {
+      if (this.blob) await this.blob.remove(key);
+      else await unlink(join(this.directory, key));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.logger.warn('Could not remove unclaimed evidence content');
+    }
   }
 }

@@ -54,7 +54,7 @@ export async function lockAllergenScan(tx: Prisma.TransactionClient, workspaceId
 export class OperationEventsService implements OnModuleInit, OnModuleDestroy {
   private subscriber?: Redis;
   private readonly watchers = new Map<string, Set<() => void>>();
-  private readonly streams = new Set<() => void>();
+  private readonly streams = new Map<() => void, ReturnType<typeof setInterval>>();
   private shuttingDown = false;
 
   constructor(private readonly redis: RedisService) {}
@@ -79,6 +79,13 @@ export class OperationEventsService implements OnModuleInit, OnModuleDestroy {
       }
     });
     void this.subscriber.connect().catch(() => undefined);
+  }
+
+  streamActivity() {
+    return {
+      heartbeatTimers: this.streams.size,
+      watchers: Array.from(this.watchers.values()).reduce((count, watchers) => count + watchers.size, 0),
+    };
   }
 
   async status(workspaceId: string, operationId: string) {
@@ -188,11 +195,11 @@ export class OperationEventsService implements OnModuleInit, OnModuleDestroy {
         if (!reading && !observer.closed) void drain();
       };
 
-      this.streams.add(close);
       const heartbeat = setInterval(() => {
         observer.next({ comment: 'heartbeat' });
         wake();
       }, heartbeatMs);
+      this.streams.set(close, heartbeat);
       observer.next({ comment: 'connected' });
       wake();
 
@@ -238,7 +245,7 @@ export class OperationEventsService implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy() {
     this.shuttingDown = true;
-    for (const close of this.streams) close();
+    for (const close of this.streams.keys()) close();
     this.subscriber?.disconnect();
   }
 }

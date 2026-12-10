@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   computeMentionMetrics, CreateGeoScanSchema, extractVisiblePageFacts, type CreateGeoScanInput,
 } from '@portfolio/contracts';
@@ -21,6 +21,15 @@ export class OperationsService {
     private readonly budget: BudgetService,
     private readonly events: OperationEventsService,
   ) {}
+
+  async detail(workspaceId: string, operationId: string) {
+    const scan = await prisma.scanRun.findUnique({
+      where: { id: operationId, workspaceId, source: 'REPLAY' },
+      select: { id: true, status: true, startedAt: true, finishedAt: true, failureCode: true, mentionRatePercent: true },
+    });
+    if (!scan) throw new NotFoundException('Operation was not found');
+    return scan;
+  }
 
   async submit(workspaceId: string, principalId: string, key: string, input: CreateGeoScanInput) {
     const inputHash = hashJson(input);

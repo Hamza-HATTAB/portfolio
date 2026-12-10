@@ -1,0 +1,100 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: portfolio_test
+          POSTGRES_PASSWORD: portfolio_test
+          POSTGRES_DB: portfolio_test
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U portfolio_test"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["56379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      EXPO_NO_TELEMETRY: "1"
+      PORTFOLIO_TEST_DATABASE_URL: postgresql://portfolio_test:portfolio_test@127.0.0.1:55432/portfolio_test
+      PORTFOLIO_TEST_REDIS_URL: redis://127.0.0.1:56379
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24.15.0"
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - name: Contracts
+        run: |
+          pnpm build:contracts
+          node --test --test-isolation=none packages/contracts/test/*.test.ts
+      - name: Prisma, Nest E2E, and benchmark types
+        run: |
+          pnpm db:generate
+          DIRECT_URL="$PORTFOLIO_TEST_DATABASE_URL" pnpm --filter api exec prisma validate
+          pnpm test:e2e
+          pnpm --filter api typecheck
+          pnpm --filter api exec tsc -p ../../bench/tsconfig.json
+      - name: Web build and Playwright
+        run: |
+          pnpm build:web
+          pnpm --filter web exec playwright install --with-deps chromium
+          pnpm test:ui
+      - name: Mobile tests and Android bundles
+        run: |
+          pnpm test:mobile
+          pnpm --filter rayonpulse-mobile exec expo export --platform android --output-dir dist/ci-android
+          pnpm --filter allergenscan-mobile exec expo export --platform android --output-dir dist/ci-android
+      - name: Compile Azure topology
+        run: az bicep build --file infra/azure/main.bicep --stdout >/dev/null
+      - name: Build images from the repository context
+        run: |
+          docker build -f apps/api/Dockerfile --target api -t portfolio-api:verify .
+          docker build -f apps/api/Dockerfile --target worker -t portfolio-worker:verify .
+          docker build -f apps/api/Dockerfile --target migration -t portfolio-migration:verify .
+          docker build -f apps/web/Dockerfile -t portfolio-web:verify .
+          for image in portfolio-{api,worker,migration,web}:verify; do
+            docker run --rm --entrypoint sh "$image" -ec '
+              test "$(id -u)" -ne 0
+              test -z "$(find /app \( -name .env -o -name ".env.*" \) -print -quit)"
+            '
+          done
+      - name: Start API and worker independently
+        run: |
+          set -euo pipefail
+          trap 'docker logs portfolio-api-ci; docker logs portfolio-worker-ci; docker rm -f portfolio-api-ci portfolio-worker-ci' EXIT
+          export DATABASE_URL="$PORTFOLIO_TEST_DATABASE_URL"
+          export REDIS_URL="$PORTFOLIO_TEST_REDIS_URL/14"
+          docker run -d --network host --name portfolio-api-ci -e DATABASE_URL -e REDIS_URL portfolio-api:verify
+          docker run -d --network host --name portfolio-worker-ci -e DATABASE_URL -e REDIS_URL -e PORTFOLIO_TELEMETRY=true portfolio-worker:verify
+          curl --silent --show-error --fail --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:3001/health/ready
+          for attempt in {1..35}; do
+            if docker logs portfolio-worker-ci 2>&1 | grep -q '"event":"worker_heartbeat"'; then exit 0; fi
+            sleep 1
+          done
+          exit 1

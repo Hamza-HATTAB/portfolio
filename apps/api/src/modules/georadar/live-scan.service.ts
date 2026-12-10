@@ -224,7 +224,16 @@ export class LiveGeoScanService {
     if (!decision) return;
 
     // A committed attempt is never reissued after interruption, even if the answer was lost.
+    const providerStarted = performance.now();
     const sample: GroundedSample = decision.call ? await this.provider.sample(prompt.text, requestedModel) : decision.sample;
+    if (process.env.PORTFOLIO_TELEMETRY === 'true' && decision.call) {
+      console.log(JSON.stringify({
+        event: 'provider_result', workspaceId, operationId, operation: GEO_LIVE_SCAN_JOB,
+        provider: GEO_ENGINE, providerStatus: sample.status, latencyMs: Math.round(performance.now() - providerStarted),
+        inputTokens: sample.inputTokens, outputTokens: sample.outputTokens,
+        estimatedMicroEur: decision.attempt.reservedMicroEur.toString(), priceVersion: decision.attempt.priceVersion,
+      }));
+    }
     const matches = matchSampleBrands(sample.answerText, brands);
     await prisma.$transaction(async (tx) => {
       await this.lockClaim(tx, job, token);

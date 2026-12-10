@@ -5,10 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-const png = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=',
-  'base64',
-);
+import sharp from 'sharp';
+
 const issuer = 'urn:portfolio:x1-test';
 const secret = randomBytes(32);
 const audience = 'portfolio-api';
@@ -101,6 +99,7 @@ test('Packet X1 workspace API', { timeout: 45_000 }, async (t) => {
     ],
   });
 
+  const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#ffffff' } }).png().toBuffer();
   const reservationInput = { product: 'allergenscan', mime: 'image/png', byteLength: png.length };
   const reserve = (path: string, auth: Record<string, string>, input: object = reservationInput) =>
     fetch(baseUrl + path, {

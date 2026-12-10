@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
-import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { IncomingMessage } from 'node:http';
 import https from 'node:https';
 import { PassThrough } from 'node:stream';
@@ -183,7 +187,7 @@ test('LangGraph emits an ordered evidence-backed patch against an existing @grap
 });
 
 test('workspace GeoRadar routes run live scans through the durable worker and preserve historical cohorts',
-  { timeout: 45_000 }, async (t) => {
+  { timeout: 150_000 }, async (t) => {
     const databaseUrl = process.env.GEO_TEST_DATABASE_URL;
     const redisUrl = process.env.GEO_TEST_REDIS_URL;
     assert.ok(databaseUrl, 'Set GEO_TEST_DATABASE_URL to a migrated test database');
@@ -398,9 +402,59 @@ test('workspace GeoRadar routes run live scans through the durable worker and pr
     assert.equal(selected.series.length, 1);
     assert.equal(selected.series[0].points[0].metrics[1].mentionRatePercent, 100);
     assert.deepEqual((await api(`${geo(other)}/brands/${foreign.id}/trends`, 200)).series, []);
+    await t.test('SIGKILL after provider return recovers the stalled BullMQ job exactly once', async (crashTest) => {
+      await worker?.close();
+      worker = undefined;
+      const revision = await api(revisionPath, 201, 'POST', { prompts: ['Une interruption contrôlée'] });
+      const pending = await submit(revision.id, randomUUID());
+      const directory = await mkdtemp(join(tmpdir(), 'portfolio-crash-'));
+      const marker = join(directory, 'provider-returned');
+      const child = spawn(process.execPath, [join(__dirname, 'fixtures/crash-worker.js'), marker], {
+        stdio: 'inherit',
+      });
+      crashTest.after(async () => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        await rm(directory, { recursive: true, force: true });
+      });
+      const [exitCode, signal] = await once(child, 'exit', { signal: AbortSignal.timeout(15_000) });
+      assert.deepEqual([exitCode, signal], [null, 'SIGKILL']);
+      assert.equal(await readFile(marker, 'utf8'), 'provider returned before commit');
+
+      const where = { workspaceId: main, operationId: pending.id };
+      const sampleWhere = { workspaceId: main, scanRunId: pending.id };
+      assert.equal((await prisma.scanRun.findUniqueOrThrow({ where: { id: pending.id } })).status, 'RUNNING');
+      assert.equal(await prisma.engineMention.count({ where: sampleWhere }), 0);
+      const attempt = await prisma.providerAttempt.findFirstOrThrow({ where });
+      assert.equal(attempt.status, 'RESERVED');
+      const step = await prisma.jobStep.findFirstOrThrow({ where });
+      assert.equal(step.state, 'PENDING');
+      assert.ok(step.leaseUntil && step.leaseUntil.getTime() > Date.now());
+      // Advance the persisted four-minute lease only. BullMQ still detects the
+      // dead worker's Redis lock expiration and redelivers the original job.
+      await prisma.jobStep.update({ where: { id: step.id }, data: { leaseUntil: new Date(0) } });
+      const callsBefore = calls.length;
+      worker = await startWorker();
+      const resumed = await fetch(base + pending.eventsUrl, {
+        headers: { Authorization: authorization, 'Last-Event-ID': '2' },
+        signal: AbortSignal.timeout(95_000),
+      });
+      assert.equal(resumed.status, 200);
+      assert.deepEqual(Array.from((await resumed.text()).matchAll(/^event: (.+)$/gm), ([, type]) => type), ['completed']);
+      assert.equal(calls.length, callsBefore);
+      assert.equal(await prisma.providerAttempt.count({ where }), 1);
+      assert.equal((await prisma.providerAttempt.findUniqueOrThrow({ where: { id: attempt.id } })).status, 'UNKNOWN');
+      const samples = await prisma.engineMention.findMany({ where: sampleWhere, include: { citations: true } });
+      assert.equal(samples.length, 1);
+      assert.equal(samples[0].errorCode, 'INTERRUPTED_PROVIDER_ATTEMPT');
+      assert.equal(samples[0].brandMentioned, false);
+      assert.deepEqual(samples[0].citations, []);
+      assert.equal(await prisma.outboxEvent.count({ where: { workspaceId: main, aggregateId: pending.id } }), 1);
+      assert.equal(await prisma.jobStep.count({ where }), 1);
+      assert.equal((await prisma.jobStep.findUniqueOrThrow({ where: { id: step.id } })).state, 'COMPLETED');
+    });
     await api(brandPath, 204, 'DELETE');
     assert.equal((await api(brandPath, 200)).archivedAt !== null, true);
     await api(`${brandPath}/scans`, 404, 'POST', { promptRevisionId: rev2.id }, randomUUID());
-    assert.equal((await api(`${brandPath}/scans`, 200)).length, 2);
+    assert.equal((await api(`${brandPath}/scans`, 200)).length, 3);
   },
 );

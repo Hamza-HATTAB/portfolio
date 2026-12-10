@@ -1,4 +1,4 @@
-import { Body, Controller, Headers, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { CreateGeoScanSchema, type CreateGeoScanInput } from '@portfolio/contracts';
 import type { Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
@@ -12,6 +12,12 @@ import { OperationsService } from './operations.service';
 @UseGuards(AuthGuard, WorkspaceGuard, RolesGuard)
 export class OperationsController {
   constructor(private readonly operations: OperationsService) {}
+
+  @Get(':operationId')
+  @Scopes('operations:read')
+  detail(@Param('wid') workspaceId: string, @Param('operationId') operationId: string) {
+    return this.operations.detail(workspaceId, operationId);
+  }
 
   @Post()
   @Roles('OWNER', 'MANAGER', 'OPERATOR')

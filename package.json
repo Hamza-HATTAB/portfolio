@@ -14,6 +14,9 @@
     "db:generate": "pnpm --filter api prisma:generate",
     "db:migrate": "pnpm --filter api prisma:migrate",
     "test:ui": "pnpm --filter web test:ui",
-    "test:mobile": "pnpm --filter rayonpulse-mobile --filter allergenscan-mobile test:mobile"
+    "test:mobile": "pnpm --filter rayonpulse-mobile --filter allergenscan-mobile test:mobile",
+    "test:e2e": "pnpm --filter api test:e2e",
+    "bench:prepare": "pnpm --filter api bench:prepare",
+    "bench:verify": "pnpm --filter api bench:verify"
   }
 }
