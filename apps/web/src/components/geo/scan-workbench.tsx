@@ -3,8 +3,9 @@
 import { useCallback } from "react"
 import Link from "next/link"
 import { useApiResource } from "@/hooks/use-api-resource"
-import { useOperationEvents } from "@/hooks/use-operation-events"
-import { downloadApiFile, formatDate, workspaceApi } from "@/lib/api"
+import { OperationTimeline } from "../workbench/operation-timeline"
+import { SourceBadge } from "../workbench/source-badge"
+import { downloadApiFile, formatDate, safeHttpUrl, workspaceApi } from "@/lib/api"
 import { ActionError, Inspector, ResourceState, Status, Title, useAction, useSelection } from "../workbench/controls"
 import { PagePatch } from "./page-patch"
 import { SampleInspector } from "./sample-inspector"
@@ -22,7 +23,6 @@ export function ScanWorkbench({ wid, sid }: { wid: string; sid: string }) {
   const { refresh: refreshScan } = scan
   const { refresh: refreshSamples } = samples
   const refresh = useCallback(() => { refreshScan(); refreshSamples() }, [refreshScan, refreshSamples])
-  useOperationEvents(path, active, refresh)
   const brands = run?.comparisonSnapshot ? [run.comparisonSnapshot.primary, ...run.comparisonSnapshot.competitors] : []
   const brandId = selection.get("marque") ?? run?.brandId ?? ""
   const sample = samples.data?.find(item => item.id === selection.get("reponse"))
@@ -34,11 +34,12 @@ export function ScanWorkbench({ wid, sid }: { wid: string; sid: string }) {
     <ResourceState resource={scan} />
     {run && <>
       <div className="toolbar"><Status tone={run.status === "COMPLETE" ? "ok" : active ? "pending" : "warning"}>{runLabels[run.status] ?? run.status}</Status>
-        <span>{run.source === "REPLAY" ? "Démonstration · Rejeu" : run.source === "LIVE" ? "En direct" : "Archive · Source inconnue"}</span>
+        <SourceBadge source={run.source} />
         <time dateTime={run.createdAt}>{formatDate(run.createdAt, "Europe/Paris", true)}</time>
         {active && <button type="button" onClick={refresh}>Actualiser</button>}
         {!!run.pages?.length && <button type="button" disabled={action.pending} onClick={() => void action.run(() => downloadApiFile(`${path}/report.md`, "analyse-georadar.md"))}>Rapport Markdown</button>}
       </div>
+      <OperationTimeline key={path} path={path} active={active} refresh={refresh} />
       <ActionError error={action.error} />
       {run.failureCode && <p className="notice sampled">{run.failureCode}</p>}
       <div className={`split-work ${sample || page ? "has-inspector" : ""}`}>
@@ -69,7 +70,13 @@ export function ScanWorkbench({ wid, sid }: { wid: string; sid: string }) {
         </div>
         {(sample || page) && <Inspector title={sample ? "Réponse et citations" : "Correctif et extraits"}
           close={() => selection.set({ reponse: null, citation: null, page: null, operation: null })}>
-          {sample && <SampleInspector sample={sample} brandId={brandId} citationId={selection.get("citation")} selectCitation={id => selection.set({ citation: id })} />}
+          {sample && <SampleInspector sample={sample} brandId={brandId} citationId={selection.get("citation")} selectCitation={id => selection.set({ citation: id })}
+            openPatch={url => {
+              const target = safeHttpUrl(url)
+              if (!target) return
+              const matching = run.pages?.find(item => [item.finalUrl, item.requestedUrl].some(value => safeHttpUrl(value) === target))
+              return matching ? () => selection.set({ page: matching.id, operation: null, reponse: null, citation: null }) : undefined
+            }} />}
           {page && <PagePatch page={page} endpoint={`${path}/pages/${page.id}/patch`} operation={selection.get("operation")} select={id => selection.set({ operation: id })} />}
         </Inspector>}
       </div>

@@ -26,16 +26,18 @@ export function WorkspaceSessionProvider({ wid, children }: { wid: string; child
 }
 
 export function WorkspaceSessionStatus({ wid }: { wid: string }) {
-  const { session, error } = useContext(WorkspaceSession)
+  const { session, error, loading } = useContext(WorkspaceSession)
   const reconnect = useAction()
   const demoOperator = session?.demo ? session.role === "OPERATOR" : undefined
   useEffect(() => {
     if (demoOperator !== undefined) sessionStorage.setItem("portfolio-demo-operator", String(demoOperator))
   }, [demoOperator])
   return <>
-    <div className="toolbar" aria-label="Session">
-      <span>{session?.workspaceName ?? wid}</span>
-      {session && <span>{session.role} · {session.demo ? "Démonstration" : "Session authentifiée"}</span>}
+    <div className="workspace-session" aria-label="Session">
+      <strong>{session?.workspaceName ?? wid}</strong>
+      {session ? <span>{session.role} · {session.demo ? "Démonstration" : "Session authentifiée"}</span>
+        : <span>{loading ? "Vérification de la session…" : "Session indisponible"}</span>}
+      {error && wid !== "legacy-demo" && <a href="/espaces">Reconnecter l’espace</a>}
       {wid === "legacy-demo" && (error || session?.demo) && <button type="button" disabled={reconnect.pending}
         onClick={() => void reconnect.run(async () => {
           const operator = demoOperator ?? sessionStorage.getItem("portfolio-demo-operator") === "true"

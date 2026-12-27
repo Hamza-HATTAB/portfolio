@@ -112,6 +112,10 @@ test("captures a bay, reviews the photographed discrepancy, and resolves and exp
   await expect(page).toHaveURL(/etiquette=tag-1/)
   await expect(page.getByRole("img", { name: "Agrandissement : Muesli" })).toBeVisible()
   await expect(page.getByText("Prix attendu lors de la capture")).toBeVisible()
+  await page.getByRole("button", { name: "Agrandir la photographie" }).press("Enter")
+  await expect(page.getByRole("button", { name: "Revenir au cadrage initial" })).toHaveAttribute("aria-pressed", "true")
+  await expectNoPageOverflow(page)
+  await page.getByRole("button", { name: "Revenir au cadrage initial" }).press("Enter")
   await expect(page.getByText(/3,49\s*€/)).toBeVisible()
   await expectNoPageOverflow(page)
 

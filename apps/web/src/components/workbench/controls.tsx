@@ -75,7 +75,7 @@ export function useSelection() {
   return { get: (name: string) => params.get(name) ?? undefined, set }
 }
 
-export function Inspector({ title, close, children, drawer = false }: { title: string; close: () => void; children: ReactNode; drawer?: boolean }) {
+export function Inspector({ title, close, children, drawer = false, busy = false }: { title: string; close: () => void; children: ReactNode; drawer?: boolean; busy?: boolean }) {
   const [narrow, setNarrow] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -98,11 +98,11 @@ export function Inspector({ title, close, children, drawer = false }: { title: s
     return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus() }
   }, [modal])
   const content = <>
-    <header><h2>{title}</h2><button ref={closeRef} type="button" className="icon-button" aria-label="Fermer le panneau" onClick={close}><X size={20} aria-hidden /></button></header>
+    <header><h2>{title}</h2><button ref={closeRef} type="button" className="icon-button" aria-label="Fermer le panneau" disabled={busy} onClick={close}><X size={20} aria-hidden /></button></header>
     <div className="inspector-body">{children}</div>
   </>
   return modal
-    ? <dialog ref={dialog} className="inspector-sheet" aria-label={title} onCancel={event => { event.preventDefault(); close() }}>{content}</dialog>
+    ? <dialog ref={dialog} className={drawer ? "inspector-sheet drawer-sheet" : "inspector-sheet"} aria-label={title} onCancel={event => { event.preventDefault(); if (!busy) close() }}>{content}</dialog>
     : <aside className="inspector-side" aria-label={title} onKeyDown={event => { if (event.key === "Escape") close() }}>{content}</aside>
 }
 

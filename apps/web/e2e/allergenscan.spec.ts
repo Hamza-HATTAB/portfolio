@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { expect, test } from "@playwright/test"
-import { EU_ALLERGEN_CATEGORIES, EU_ALLERGEN_LABELS_FR } from "@portfolio/contracts"
-import type { Affected, Cell, Establishment, Evidence, Matrix, Revision, Scan, ScanDetail } from "../src/components/allergen/types"
+import { EU_ALLERGEN_CATEGORIES } from "@portfolio/contracts"
+import type { Affected, Cell, Establishment, Evidence, Matrix, Revision, Scan } from "../src/components/allergen/types"
 import { api, expectFocusRing, expectNoPageOverflow, inspector, json, mockApi, time, workspaceId } from "./workspace-fixture"
 
 const establishment = { id: "cuisine", code: "LY", name: "Cuisine de Lyon", timeZone: "Europe/Paris" } satisfies Establishment
@@ -131,6 +131,9 @@ test("moves across all 14 allergens, traces the French wording, and exports a hi
   await page.getByRole("button", { name: "Afficher le relevé" }).press("Enter")
   await expect(table.getByText("Dessert · r1")).toBeVisible()
   await expect(edit).toHaveCount(0)
+  await page.getByRole("button", { name: "Comparer au menu actuel" }).press("Enter")
+  await expect(page.getByRole("heading", { name: "Comparaison avec le relevé actuel" })).toBeVisible()
+  await expect(page.getByText(/r1 → r2/)).toBeVisible()
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Exporter CSV" }).press("Enter"),

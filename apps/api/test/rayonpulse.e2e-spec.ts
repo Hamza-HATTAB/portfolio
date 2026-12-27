@@ -248,8 +248,8 @@ test('RayonPulse workspace capture, reviews, and accountable tasks', { timeout: 
   const stream = api(partial.eventsUrl);
   worker = await startWorker();
   const eventTypes = (sse: string) => Array.from(sse.matchAll(/^event: (.+)$/gm), ([, type]) => type);
-  assert.deepEqual(eventTypes(await stream), ['queued', 'started', 'completed']);
-  assert.deepEqual(eventTypes(await api(partial.eventsUrl, 200, { cursor: '1' })), ['started', 'completed']);
+  assert.deepEqual(eventTypes(await stream), ['queued', 'started', 'progress', 'completed']);
+  assert.deepEqual(eventTypes(await api(partial.eventsUrl, 200, { cursor: '1' })), ['started', 'progress', 'completed']);
   assert.match(await api(south.eventsUrl), /^event: completed$/m);
   assert.match(await api(full.eventsUrl), /^event: completed$/m);
   assert.match(await api(loyalty.eventsUrl), /^event: completed$/m);

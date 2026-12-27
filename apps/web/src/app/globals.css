@@ -1,80 +1,10 @@
-:root {
-  color-scheme: dark;
-  --canvas: #111218;
-  --surface: #1b1e27;
-  --input: #141720;
-  --ink: #f1f3f7;
-  --muted: #b2bacc;
-  --line: #373e4b;
-  --control-line: #707c91;
-  --accent: #b4bcff;
-  --accent-ink: #141936;
-  --focus: #b4bcff;
-  --ok: #85d9b6;
-  --warning: #ffd289;
-  --mark: #ffd289;
-  --mark-ink: #241804;
-  --body: "Geist", system-ui, sans-serif;
-  --heading: var(--body);
-  --data: "IBM Plex Mono", ui-monospace, monospace;
-  --gutter: clamp(1rem, 4vw, 3rem);
-  --frame: 80rem;
-}
-
-html:has(.georadar) {
-  --canvas: #101318;
-  --surface: #191e26;
-  --input: #131820;
-  --ink: #f3f5f7;
-  --muted: #a8b2c0;
-  --line: #303c4d;
-  --control-line: #62768c;
-  --accent: #aac3ff;
-  --accent-ink: #102347;
-  --focus: #aac3ff;
-}
-
-html:has(.rayonpulse) {
-  color-scheme: light;
-  --canvas: #f4f6f2;
-  --surface: #fff;
-  --input: #fff;
-  --ink: #19251e;
-  --muted: #526257;
-  --line: #cad4cb;
-  --control-line: #708579;
-  --accent: #19583b;
-  --accent-ink: #fff;
-  --focus: #176245;
-  --ok: #196143;
-  --warning: #824500;
-  --mark: #efd894;
-  --mark-ink: #332206;
-  --body: "Barlow", system-ui, sans-serif;
-  --heading: "Barlow Semi Condensed", var(--body);
-  --data: var(--body);
-}
-
-html:has(.allergenscan) {
-  color-scheme: light;
-  --canvas: #f8f5ee;
-  --surface: #fffefa;
-  --input: #fffefa;
-  --ink: #29251f;
-  --muted: #665d50;
-  --line: #d9cdbd;
-  --control-line: #968473;
-  --accent: #733b2e;
-  --accent-ink: #fff;
-  --focus: #8c402f;
-  --ok: #335d3e;
-  --warning: #843b2d;
-  --mark: #f1db9b;
-  --mark-ink: #352411;
-  --body: "Source Sans 3", system-ui, sans-serif;
-  --heading: "Spectral", Georgia, serif;
-  --data: var(--body);
-}
+@import "../design/foundations.css";
+@import "../design/typography.css";
+@import "../design/motion.css";
+@import "../design/georadar.css";
+@import "../design/rayonpulse.css";
+@import "../design/allergenscan.css";
+@import "../design/hub.css";
 
 *, *::before, *::after { box-sizing: border-box; }
 html { background: var(--canvas); scroll-padding-top: 1rem; }
@@ -90,7 +20,7 @@ svg { flex: none; vertical-align: middle; }
 button, input, select, textarea { font: inherit; color: inherit; max-inline-size: 100%; min-inline-size: 0; }
 button, .button, input, select, textarea {
   border: 1px solid var(--control-line);
-  border-radius: 6px;
+  border-radius: var(--control-radius);
   background: var(--input);
   padding: 0.5rem 0.75rem;
   min-block-size: 2.75rem;
@@ -168,28 +98,17 @@ h2 + p, h3 + p, h3 + blockquote, img + figcaption { margin-block-start: 0.5rem; 
 .public-heading h1 { max-width: 17ch; font-size: clamp(2.5rem, 6vw, 5.5rem); }
 .portfolio-intro > p, .public-heading > p { max-width: 57ch; color: var(--muted); }
 .eyebrow { display: flex; align-items: center; gap: 0.55rem; font-weight: 600; }
-.portfolio-projects, .geo-evidence-grid {
+.geo-evidence-grid {
   display: grid;
   gap: 1rem;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
 }
-.portfolio-projects, .geo-public-example, .shelf-example, .allergen-example {
+.geo-public-example, .shelf-example, .allergen-example {
   margin-block-start: clamp(2rem, 6vw, 4rem);
   border-block-start: 1px solid var(--line);
   padding-block-start: 1.5rem;
 }
-.portfolio-project {
-  display: grid;
-  gap: 0.8rem;
-  padding: 1.25rem;
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  color: var(--ink);
-  text-decoration: none;
-}
-.portfolio-project:hover, .row-link:hover { background: var(--surface); }
-.portfolio-project svg { color: var(--accent); }
-.portfolio-project p { color: var(--muted); }
+.row-link:hover { background: var(--surface); }
 .geo-evidence-grid, .allergen-example .label-wording { margin-block-start: 1rem; }
 .geo-evidence-grid > div { display: grid; align-content: start; gap: 0.55rem; }
 .shelf-example, .shelf-work, .label-work, .catalog-columns, .geo-admission {
@@ -207,8 +126,9 @@ h2 + p, h3 + p, h3 + blockquote, img + figcaption { margin-block-start: 0.5rem; 
   margin-inline: auto;
   padding: clamp(2rem, 6vw, 5rem) var(--gutter);
 }
-.entry, .work-main, .work-content { display: grid; gap: 1.25rem; align-content: start; min-inline-size: 0; }
-.workbench { display: grid; grid-template-columns: 14rem minmax(0, 1fr); min-block-size: 100dvh; }
+.entry, .work-main, .work-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-content: start; min-inline-size: 0; }
+.work-main { overflow-x: clip; }
+.workbench { display: grid; grid-template-columns: var(--rail-width) minmax(0, 1fr); min-block-size: 100dvh; overflow-x: clip; }
 .product-rail { display: flex; flex-direction: column; gap: 1rem; align-items: start; border-inline-end: 1px solid var(--line); padding: 1.25rem; }
 .product-rail > div { flex-direction: column; align-items: start; gap: 0.25rem 1rem; }
 .product-brand { display: inline-flex; align-items: center; gap: 0.55rem; }
@@ -250,8 +170,9 @@ h2 + p, h3 + p, h3 + blockquote, img + figcaption { margin-block-start: 0.5rem; 
 }
 .row-link { padding: 0.8rem 0.5rem; border-block-end: 1px solid var(--line); text-decoration: none; color: var(--ink); }
 .record-row { flex-wrap: wrap; }
-.split-work { display: grid; gap: 1.25rem; }
-.split-work.has-inspector { grid-template-columns: minmax(0, 1fr) minmax(16rem, 22.5rem); }
+.split-work { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; min-inline-size: 0; }
+.split-work > * { min-inline-size: 0; }
+.split-work.has-inspector { grid-template-columns: minmax(0, 1fr) minmax(16rem, 26rem); }
 .inspector-side, .inspector-sheet {
   min-inline-size: 0;
   border: 1px solid var(--line);
@@ -287,7 +208,7 @@ h2 + p, h3 + p, h3 + blockquote, img + figcaption { margin-block-start: 0.5rem; 
 .patch-after { border-inline-start: 2px solid var(--ok); }
 .patch-list, .citation-list, .data-lines, .revision-timeline { display: grid; gap: 0.65rem; margin: 0; padding-inline-start: 1.3rem; }
 .geo-trend { display: grid; gap: 0.75rem; border: 1px solid var(--line); padding: 1rem; min-inline-size: 0; }
-.chart-scroll, .table-scroll { overflow: auto; max-inline-size: 100%; min-inline-size: 0; }
+.chart-scroll, .table-scroll { position: relative; overflow: auto; inline-size: 100%; max-inline-size: 100%; min-inline-size: 0; }
 .chart-scroll svg { display: block; inline-size: 100%; }
 .chart-scroll path { stroke: var(--line); }
 .chart-scroll text { fill: var(--muted); font: 0.7rem var(--data); }
@@ -324,7 +245,7 @@ h2 + p, h3 + p, h3 + blockquote, img + figcaption { margin-block-start: 0.5rem; 
   border-inline-end: 1px solid var(--line);
 }
 .menu-table .dish-column > :is(small, .status) { display: flex; }
-.matrix-cell { min-inline-size: 7rem; }
+.matrix-cell { position: relative; min-inline-size: 7rem; }
 .matrix-cell:focus-visible { outline-offset: -3px; }
 .menu-scroll { scroll-padding-inline: 9.5rem 0.5rem; }
 .edit-dish { margin-block-start: 0.4rem; }

@@ -7,6 +7,8 @@ import { useRef, useState, type KeyboardEvent } from "react"
 import { useApiResource } from "@/hooks/use-api-resource"
 import { downloadApiFile, formatDate, queryString, workspaceApi } from "@/lib/api"
 import { ActionError, Inspector, ResourceState, Status, Title, useAction, useSelection } from "../workbench/controls"
+import { KpiStrip } from "../workbench/kpi-strip"
+import { EmptyState } from "../workbench/empty-state"
 import { PhotoInspector } from "../rayon/photo-inspector"
 import { useWorkspaceSession } from "../workbench/workspace-session"
 import { DishEditor } from "./dish-editor"
@@ -21,9 +23,10 @@ export function cellText(cell: Cell) {
   ].filter(Boolean).join(" · ") || cell.blankLabel || "Non renseigné"
 }
 
-export function CellStatus({ cell }: { cell: Cell }) {
+export function CellStatus({ cell, compact = false }: { cell: Cell; compact?: boolean }) {
   const Icon = cell.unresolved ? AlertCircle : cell.contains ? Check : cell.mayContain ? Eye : Minus
-  return <span className="matrix-state"><Icon size={15} aria-hidden /><span>{cellText(cell)}</span></span>
+  const state = cell.unresolved ? "unresolved" : cell.contains ? "contains" : cell.mayContain ? "precaution" : "blank"
+  return <span className="matrix-state" data-state={state}><Icon size={15} aria-hidden /><span className={compact ? "sr-only" : undefined}>{cellText(cell)}</span></span>
 }
 
 export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
@@ -36,6 +39,8 @@ export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
   const cursor = selection.get("curseur")
   const audience = selection.get("vue") === "salle" ? "salle" : "interne"
   const resource = useApiResource<Matrix>(`${path}${queryString({ asOf, category, cursor })}`)
+  const compare = !!asOf && selection.get("comparer") === "actuel"
+  const current = useApiResource<Matrix>(compare ? `${path}${queryString({ category })}` : undefined)
   const action = useAction()
   const data = resource.data
   const rows = data?.items ?? []
@@ -69,7 +74,7 @@ export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
       <button type="button" disabled={!data || action.pending} onClick={() => void action.run(() =>
         downloadApiFile(`${path}/export.csv${queryString({ asOf: asOf ?? data?.asOf, category })}`, "matrice-allergenes.csv")
       )}>Exporter CSV</button>
-      {audience === "interne" && !asOf && session?.capabilities.manage && data && <button className="primary" type="button" onClick={() => selection.set({ modifier: "nouveau", plat: null, allergene: null })}>Ajouter un plat</button>}
+      {audience === "interne" && !asOf && session?.capabilities.manage && !!rows.length && <button className="primary" type="button" onClick={() => selection.set({ modifier: "nouveau", plat: null, allergene: null })}>Ajouter un plat</button>}
     </div>
     <form className="toolbar" key={`${asOf}:${category}`} onSubmit={event => {
       event.preventDefault()
@@ -80,11 +85,25 @@ export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
       <label>Date du relevé (UTC) <input name="snapshot" type="datetime-local" defaultValue={asOf?.slice(0, 16)} /></label>
       <label>Catégorie <input name="category" defaultValue={category} maxLength={120} /></label>
       <button>Afficher le relevé</button>
-      {asOf && <button type="button" onClick={() => selection.set({ asOf: null, curseur: null, plat: null, allergene: null })}>Revenir au menu actuel</button>}
+      {asOf && <button type="button" onClick={() => selection.set({ asOf: null, curseur: null, plat: null, allergene: null, comparer: null })}>Revenir au menu actuel</button>}
+      {asOf && audience === "interne" && <button type="button" aria-pressed={compare} onClick={() => selection.set({ comparer: compare ? null : "actuel" })}>Comparer au menu actuel</button>}
     </form>
     <ResourceState resource={resource} /><ActionError error={action.error} />
     {data && <>
+      <KpiStrip label="Indicateurs du relevé affiché" metrics={[
+        { label: "Plats sur cette page", value: rows.length },
+        { label: "Catégories", value: data.categories.length },
+        { label: "Plats à revoir", value: rows.filter(dish => dish.status === "REVIEW_REQUIRED").length },
+      ]} />
       <p className="matrix-date">Relevé du {formatDate(data.asOf, data.establishment.timeZone, true)} · {data.establishment.timeZone}</p>
+      {compare && audience === "interne" && <>
+        <ResourceState resource={current} />
+        {current.data && <HistoricalComparison historical={data} current={current.data} />}
+      </>}
+      {audience === "interne" && !!rows.length && <ul className="matrix-legend" aria-label="Légende des états">
+        <li><Check size={15} aria-hidden /> Contient</li><li><Eye size={15} aria-hidden /> Traces possibles</li>
+        <li><AlertCircle size={15} aria-hidden /> À vérifier</li><li><Minus size={15} aria-hidden /> Aucune déclaration relevée</li>
+      </ul>}
       {!!rows.length && <div className="table-scroll menu-scroll">
         <table className="menu-table">
           <caption className="sr-only">Allergènes déclarés par plat</caption>
@@ -101,12 +120,14 @@ export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
                 aria-label={`${dish.dishName} · ${EU_ALLERGEN_LABELS_FR[cell.category]} · ${cellText(cell)}`}
                 aria-pressed={selectedDish?.dishId === dish.dishId && selectedCell?.category === cell.category}
                 onFocus={() => setPosition({ row, col })} onKeyDown={event => navigate(event, row, col)}
-                onClick={() => selection.set({ plat: dish.dishId, allergene: cell.category, modifier: null })}><CellStatus cell={cell} /></button>}
+                onClick={() => selection.set({ plat: dish.dishId, allergene: cell.category, modifier: null })}><CellStatus cell={cell} compact /></button>}
             </td>)}
           </tr>)}</tbody>
         </table>
       </div>}
-      {!rows.length && <p>Aucune recette publiée sur cette page du relevé.</p>}
+      {!rows.length && <EmptyState action={audience === "interne" && !asOf && session?.capabilities.manage
+        ? <button className="primary" type="button" onClick={() => selection.set({ modifier: "nouveau" })}>Ajouter un plat</button> : undefined}
+        href={`/allergenscan/w/${wid}/establishments/${eid}/deliveries`}>Aucune recette publiée sur cette page du relevé.</EmptyState>}
       <div className="toolbar">
         {cursor && <button type="button" onClick={() => selection.set({ curseur: null, plat: null, allergene: null })}>Première page</button>}
         {data.nextCursor && <button type="button" onClick={() => selection.set({ curseur: data.nextCursor, asOf: asOf ?? data.asOf, plat: null, allergene: null })}>Page suivante</button>}
@@ -134,6 +155,27 @@ type EvidenceResult = {
     deliveryLine: DeliveryLine
     evidence: (Evidence & { photo: { assetId: string; sha256?: string; region: PhotoRegion | null } | null })[]
   }[]
+}
+
+function HistoricalComparison({ historical, current }: { historical: Matrix; current: Matrix }) {
+  const currentDishes = new Map(current.items.map(dish => [dish.dishId, dish]))
+  const changes = historical.items.flatMap(previous => {
+    const next = currentDishes.get(previous.dishId)
+    if (!next) return []
+    const cells = previous.cells.flatMap(before => {
+      const after = next.cells.find(cell => cell.category === before.category)
+      return after && cellText(before) !== cellText(after) ? [{ before, after }] : []
+    })
+    return previous.dishRevisionId !== next.dishRevisionId || cells.length ? [{ previous, next, cells }] : []
+  })
+  return <section className="historical-comparison">
+    <h2>Comparaison avec le relevé actuel</h2>
+    <p>Plats communs aux deux pages · {formatDate(current.asOf, current.establishment.timeZone, true)}</p>
+    {changes.length ? <ul>{changes.map(({ previous, next, cells }) => <li key={next.dishId}>
+      <strong>{next.dishName}</strong> · r{previous.dishRevisionNumber} → r{next.dishRevisionNumber}
+      {cells.map(({ before, after }) => <p key={before.category}>{EU_ALLERGEN_LABELS_FR[before.category]} · {cellText(before)} → {cellText(after)}</p>)}
+    </li>)}</ul> : <p>Aucune différence pour les plats communs aux deux pages.</p>}
+  </section>
 }
 
 function CellEvidence({ cell, revisionId, base, eid, wid }: {

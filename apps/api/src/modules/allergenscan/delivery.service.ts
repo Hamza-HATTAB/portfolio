@@ -8,14 +8,14 @@ import { requireSupplier } from './supplier.service';
 
 @Injectable()
 export class DeliveryService {
-  async list(workspaceId: string, cursor?: string) {
+  async list(workspaceId: string, cursor?: string, establishmentId?: string) {
     const pageSize = 30;
     const after = cursor ? await prisma.delivery.findFirst({
-      where: { id: cursor, workspaceId }, select: { id: true, receivedAt: true },
+      where: { id: cursor, workspaceId, establishmentId }, select: { id: true, receivedAt: true },
     }) : null;
     if (cursor && !after) throw new BadRequestException('Invalid delivery cursor');
     const deliveries = await prisma.delivery.findMany({
-      where: { workspaceId, OR: after ? [
+      where: { workspaceId, establishmentId, OR: after ? [
         { receivedAt: { lt: after.receivedAt } }, { receivedAt: after.receivedAt, id: { lt: after.id } },
       ] : undefined },
       orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],

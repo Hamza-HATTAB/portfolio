@@ -137,6 +137,7 @@ export class LabelExtractionProcessor {
         number: 1, correctedSections: sections, ...date,
       } });
       await createLabelEvidence(tx, workspaceId, revision.id, sections);
+      await this.events.appendEvent(tx, workspaceId, operationId, 'progress', { stage: 'label_transcribed' }, 'allergen');
       return this.events.appendEvent(tx, workspaceId, operationId, 'completed', {
         status: 'COMPLETE', labelRevisionId: revision.id, reviewRequired: true, source,
       }, 'allergen');

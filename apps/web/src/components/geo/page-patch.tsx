@@ -17,6 +17,20 @@ function previousValue(document: unknown, path: string) {
   return current
 }
 
+function DiffCode({ value, kind }: { value: unknown; kind: "before" | "after" }) {
+  const lines = (JSON.stringify(value, null, 2) ?? "—").split("\n")
+  return <pre className={`patch-${kind} diff-code`}>
+    {lines.map((line, index) => <span className="diff-line" key={index}><span className="diff-line-number" aria-hidden>{index + 1}</span>
+      <code>{kind === "before" ? "−" : "+"} {line}</code>
+    </span>)}
+  </pre>
+}
+
+const htmlTags: Record<string, [string, string]> = {
+  h1: ["<h1>", "</h1>"], title: ["<title>", "</title>"],
+  metaDescription: ['<meta name="description" content="', '">'],
+}
+
 export function PagePatch({ endpoint, page, operation, select }: { endpoint: string; page: Page; operation?: string; select: (id: string) => void }) {
   const resource = useApiResource<Patch>(endpoint)
   const patch = resource.data
@@ -31,6 +45,7 @@ export function PagePatch({ endpoint, page, operation, select }: { endpoint: str
   return <div className="evidence-stack">
     {url && <a href={url} target="_blank" rel="noreferrer">{url}</a>}
     <ResourceState resource={resource} />
+    <div className="patch-comparison"><section className="evidence-stack">
     {patch && <>
       <Status tone={patch.status === "VALID" || patch.status === "NO_CHANGE" ? "ok" : "warning"}>{statuses[patch.status] ?? patch.status}</Status>
       {patch.errors?.map(error => <p key={error}>{error}</p>)}
@@ -40,8 +55,8 @@ export function PagePatch({ endpoint, page, operation, select }: { endpoint: str
           const old = previousValue(page.existingJsonLd, item.path)
           return <li key={index}>
             <button type="button" aria-pressed={selected === item} onClick={() => select(String(index))}><code>{item.op} {item.path}</code></button>
-            {old !== undefined && <pre className="patch-before">− {JSON.stringify(old, null, 2)}</pre>}
-            <pre className="patch-after">+ {JSON.stringify(item.value, null, 2)}</pre>
+            {(item.op === "replace" || item.op === "remove") && old !== undefined && <DiffCode kind="before" value={old} />}
+            {item.op !== "remove" && <DiffCode kind="after" value={item.value} />}
           </li>
         })}</ol>
         <button type="button" onClick={() => {
@@ -50,15 +65,16 @@ export function PagePatch({ endpoint, page, operation, select }: { endpoint: str
         }}>Exporter le patch JSON</button>
       </>}
     </>}
-    <h3>Extraits de la page enregistrée</h3>
+    </section><section className="evidence-stack"><h3>Extraits de la page enregistrée</h3>
     <dl className="source-excerpts">{facts.map(([source, title, text]) => {
       if (!text) return null
       const grounded = selected?.evidenceIds?.some(id => {
         const evidence = patch?.evidenceMap?.[id]
         return evidence?.source === source && evidence?.value === text
       })
-      return <div key={source}><dt>{title}</dt><dd>{grounded ? <mark>{text}</mark> : text}</dd></div>
-    })}</dl>
+      const tags = htmlTags[source ?? ""]
+      return <div key={source}><dt>{title}</dt><dd><code>{tags?.[0]}{grounded ? <mark>{text}</mark> : text}{tags?.[1]}</code></dd></div>
+    })}</dl></section></div>
     <details><summary>JSON-LD existant</summary><pre>{JSON.stringify(page.existingJsonLd, null, 2)}</pre></details>
   </div>
 }

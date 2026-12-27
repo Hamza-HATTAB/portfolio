@@ -30,6 +30,7 @@ export function Workspace({ product, wid, children }: { product: Product; wid: s
     <nav className="product-rail" aria-label={`Espace ${name}`}>
       <Link className="product-brand" href={`/${product}`}><Icon size={23} aria-hidden />{name}</Link>
       <div>{links.map(link => <Link key={link.href} href={link.href} aria-current={pathname === link.href ? "page" : undefined}>{link.name}</Link>)}</div>
+      <Link className="switch-space" href="/">Retour au portfolio</Link>
       <Link className="switch-space" href={`/espaces?produit=${product}`}>Changer d’espace</Link>
     </nav>
     <main id="main-content" tabIndex={-1} className="work-main"><WorkspaceOperations wid={wid} product={product} />{children}</main>

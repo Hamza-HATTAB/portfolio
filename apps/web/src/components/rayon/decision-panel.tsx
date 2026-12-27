@@ -9,13 +9,16 @@ type Decision = { findingId: string; outcome: "CONFIRMED" | "DISMISSED"; action?
 
 export function FindingEvidence({ audit, finding, observation }: { audit: Audit; finding?: Finding; observation?: Observation }) {
   const sku = audit.comparisonSnapshot?.catalog.find(item => item.id === finding?.skuId)
+  const observed = finding?.actualCents ?? observation?.shelfCents
+  const expected = finding?.expectedCents
   return <div className="evidence-stack">
     {observation && <><h3>{observation.rawText}</h3><p>{[observation.packText, observation.ean13].filter(Boolean).join(" · ")}</p></>}
     {finding && <>
       <h3>{findingLabels[finding.issue] ?? "Écart à examiner"}</h3>
       <dl className="price-pair">
         <div><dt>Étiquette observée</dt><dd>{formatCents(finding.actualCents ?? observation?.shelfCents)}</dd></div>
-        <div><dt>Prix attendu lors de la capture</dt><dd>{formatCents(finding.expectedCents)}</dd></div>
+        <div><dt>Prix attendu lors de la capture</dt><dd>{formatCents(expected)}</dd></div>
+        {observed != null && expected != null && <div className="price-delta"><dt>Écart</dt><dd>{observed > expected ? "+" : ""}{formatCents(observed - expected)}</dd></div>}
       </dl>
       <p>{finding.reason}</p>
       {finding.decision && <p><Status tone="ok">{outcomes[finding.decision] ?? finding.decision}</Status> {finding.decisionReason}</p>}

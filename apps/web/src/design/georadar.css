@@ -1,0 +1,37 @@
+html:has(.georadar) {
+  --canvas: #101318;
+  --surface: #191e26;
+  --input: #131820;
+  --ink: #f3f5f7;
+  --muted: #a8b2c0;
+  --line: #303c4d;
+  --control-line: #62768c;
+  --accent: #aac3ff;
+  --accent-ink: #102347;
+  --focus: #aac3ff;
+}
+
+.georadar .geo-trend { background: var(--surface); border-radius: var(--evidence-radius); }
+.georadar .geo-filters { padding: var(--step-3) var(--step-4); border-block: 1px solid var(--line); }
+.trend-legend { display: flex; flex-wrap: wrap; list-style: none; padding: 0; margin: var(--step-2) 0; gap: var(--step-2) var(--step-4); }
+.trend-legend li { display: inline-flex; align-items: center; gap: var(--step-2); }
+.trend-legend li > span { width: 1.4rem; border-top: 2px solid var(--muted); }
+.trend-legend [data-line="dashed"] { border-top-style: dashed; }
+.trend-legend [data-line="dotted"] { border-top-style: dotted; }
+.trend-legend .legend-active { border-color: var(--accent); }
+.trend-crosshair { stroke: var(--accent); opacity: 0.55; stroke-dasharray: 3 5; pointer-events: none; }
+.patch-comparison { display: grid; gap: var(--step-4); width: 100%; }
+.patch-comparison .source-excerpts { grid-template-columns: minmax(0, 1fr); }
+.patch-list { padding-inline-start: 0; list-style: none; width: 100%; }
+.patch-list li { display: grid; gap: var(--step-1); }
+.diff-code { padding: var(--step-2); }
+.diff-line { display: grid; grid-template-columns: 2ch minmax(0, 1fr); gap: var(--step-2); }
+.diff-line-number { color: var(--muted); text-align: end; user-select: none; }
+.georadar .operation-timeline [data-stage="progress"] .status { color: #c0a8dd; }
+@media (min-width: 90rem) {
+  .patch-comparison { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+
+.prompt-comparison { display: flex; flex-wrap: wrap; gap: var(--step-4); }
+.prompt-comparison > section { flex: 1 1 16rem; min-inline-size: 0; padding: var(--step-3); background: var(--surface); border-inline-start: 1px solid var(--line); }
+.prompt-comparison h2 { margin-block-end: var(--step-3); }

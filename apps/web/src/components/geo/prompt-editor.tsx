@@ -9,7 +9,8 @@ import { useWorkspaceSession } from "../workbench/workspace-session"
 import type { Brand, PromptSet, Revision } from "./types"
 
 export function PromptEditor({ wid, bid }: { wid: string; bid: string }) {
-  const manage = useWorkspaceSession()?.capabilities.manage
+  const session = useWorkspaceSession()
+  const manage = session?.capabilities.manage
   const base = `${workspaceApi(wid)}/geo`
   const path = `${base}/brands/${bid}`
   const brand = useApiResource<Brand>(path)
@@ -18,16 +19,17 @@ export function PromptEditor({ wid, bid }: { wid: string; bid: string }) {
   const action = useAction()
   const selected = sets.data?.find(set => set.id === selection.get("jeu")) ?? sets.data?.[0]
   const revision = selected?.revisions.find(item => item.id === selection.get("revision")) ?? selected?.revisions[0]
+  const compared = selected?.revisions.find(item => item.id !== revision?.id && item.id === selection.get("comparer"))
   const back = `/georadar/w/${wid}/brands/${bid}`
   return <>
     <Title eyebrow={brand.data?.name} actions={<Link className="button" href={back}>Retour à la visibilité</Link>}>Jeux de requêtes</Title>
     <ResourceState resource={brand} /><ResourceState resource={sets} />
     {sets.data && <>
       <div className="toolbar">
-        {selected && <label>Jeu de requêtes <select value={selected.id} onChange={event => selection.set({ jeu: event.target.value, revision: null })}>
+        {selected && <label>Jeu de requêtes <select value={selected.id} onChange={event => selection.set({ jeu: event.target.value, revision: null, comparer: null })}>
           {sets.data.map(set => <option key={set.id} value={set.id}>{set.name}</option>)}
         </select></label>}
-        {revision && <label>Révision <select value={revision.id} onChange={event => selection.set({ revision: event.target.value })}>
+        {revision && <label>Révision <select value={revision.id} onChange={event => selection.set({ revision: event.target.value, comparer: null })}>
           {selected?.revisions.map(item => <option key={item.id} value={item.id}>Révision {item.number}</option>)}
         </select></label>}
       </div>
@@ -41,9 +43,22 @@ export function PromptEditor({ wid, bid }: { wid: string; bid: string }) {
           <button className="primary" disabled={action.pending}>Créer le jeu</button><ActionError error={action.error} />
         </form>
       </details>}
-      {revision && <section className="ruled-section"><h2>Révision {revision.number}</h2>
-        <ol className="data-lines">{revision.prompts.map(prompt => <li key={prompt.id}>{prompt.text}</li>)}</ol>
+      {revision && <section className="ruled-section">
+        {selected && selected.revisions.length > 1 && <label>Comparer avec <select value={compared?.id ?? ""}
+          onChange={event => selection.set({ comparer: event.target.value })}>
+          <option value="">Choisir une révision</option>
+          {selected.revisions.filter(item => item.id !== revision.id).map(item => <option key={item.id} value={item.id}>Révision {item.number}</option>)}
+        </select></label>}
+        <div className="prompt-comparison">
+          <section><h2>Révision {revision.number}</h2>
+            <ol className="data-lines">{revision.prompts.map(prompt => <li key={prompt.id}>{prompt.text}</li>)}</ol>
+          </section>
+          {compared && <section><h2>Révision {compared.number}</h2>
+            <ol className="data-lines">{compared.prompts.map(prompt => <li key={prompt.id}>{prompt.text}</li>)}</ol>
+          </section>}
+        </div>
       </section>}
+      {session?.capabilities.replay && <Link href="/demo/scenarios/visibility">Ouvrir le jeu de requêtes du scénario Maison Valmont</Link>}
       {manage && selected && !selected.archivedAt && <RevisionForm key={`${selected.id}:${revision?.id}`} initial={revision}
         path={`${base}/prompt-sets/${selected.id}/revisions`}
         saved={id => { selection.set({ revision: id }); sets.refresh() }} />}

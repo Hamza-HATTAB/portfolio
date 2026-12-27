@@ -2,7 +2,9 @@
 
 import Link from "next/link"
 import { useApiResource } from "@/hooks/use-api-resource"
-import { useOperationEvents } from "@/hooks/use-operation-events"
+import { OperationTimeline } from "../workbench/operation-timeline"
+import { KpiStrip } from "../workbench/kpi-strip"
+import { SourceBadge } from "../workbench/source-badge"
 import { formatCents, formatDate, workspaceApi } from "@/lib/api"
 import { ResourceState, Status, Title, useSelection } from "../workbench/controls"
 import { useWorkspaceSession } from "../workbench/workspace-session"
@@ -17,7 +19,6 @@ export function AuditWorkbench({ wid, aid, storeId }: { wid: string; aid: string
   const resource = useApiResource<Audit>(path)
   const audit = resource.data
   const active = audit?.extractionStatus === "QUEUED" || audit?.extractionStatus === "RUNNING"
-  useOperationEvents(path, active, resource.refresh)
   const selection = useSelection()
   if (!audit || resource.error) return <ResourceState resource={resource} />
   if (storeId && audit.bay?.storeId !== storeId) return <p role="alert">Audit introuvable dans ce magasin.</p>
@@ -32,11 +33,18 @@ export function AuditWorkbench({ wid, aid, storeId }: { wid: string; aid: string
     <Title eyebrow={audit.bay?.store?.name} actions={<Link className="button" href={`${base}/tasks`}>File de tâches</Link>}>Audit · Baie {audit.bayCode}</Title>
     <div className="toolbar">
       <Status tone={state === "REVIEWED" || state === "NO_FINDINGS" ? "ok" : state === "FAILED" || state === "REVIEW_REQUIRED" ? "warning" : "pending"}>{outcomes[state] ?? state}</Status>
-      {audit.source && <span>{audit.source === "REPLAY" ? "Démonstration · Rejeu" : audit.source === "LIVE" ? "En direct" : audit.source}</span>}
+      <SourceBadge source={audit.source} />
       <time dateTime={audit.capturedAt ?? audit.createdAt}>{formatDate(audit.capturedAt ?? audit.createdAt, audit.bay?.store?.timeZone, true)}</time>
       {audit.coverage && <span>{audit.coverage === "FULL_BAY" ? "Baie entière" : "Vue partielle"}</span>}
       {active && <button type="button" onClick={resource.refresh}>Actualiser</button>}
     </div>
+    {audit.extractionStatus === "COMPLETE" && <KpiStrip metrics={[
+      { label: "Étiquettes relevées", value: audit.observations?.length ?? 0 },
+      { label: "Écarts", value: audit.findings?.filter(item => item.issue !== "OK").length ?? 0 },
+      { label: "À vérifier", value: audit.findings?.filter(item => !item.decision && item.issue !== "OK").length ?? 0 },
+      { label: "Décisions enregistrées", value: audit.findings?.filter(item => item.decision).length ?? 0 },
+    ]} />}
+    <OperationTimeline key={path} path={path} active={active} refresh={resource.refresh} />
     {audit.failureCode && <p className="notice">{audit.failureCode}</p>}
     <div className="shelf-work">
       <section className="photo-work"><h2>Photographie du rayon</h2>

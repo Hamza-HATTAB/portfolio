@@ -150,6 +150,7 @@ export class ShelfExtractionProcessor {
         where: { id: operationId, workspaceId },
         data: { extractionStatus: 'COMPLETE', reviewStatus, source },
       });
+      await this.events.appendEvent(tx, workspaceId, operationId, 'progress', { stage: 'shelf_compared' }, 'shelf');
       return this.events.appendEvent(tx, workspaceId, operationId, 'completed', {
         status: 'COMPLETE', reviewStatus, findingCount, source,
       }, 'shelf');

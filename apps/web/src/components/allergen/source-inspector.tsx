@@ -4,7 +4,9 @@ import Link from "next/link"
 import { useState } from "react"
 import { EU_ALLERGEN_LABELS_FR } from "@portfolio/contracts"
 import { useApiResource } from "@/hooks/use-api-resource"
-import { useOperationEvents } from "@/hooks/use-operation-events"
+import { OperationTimeline } from "../workbench/operation-timeline"
+import { KpiStrip } from "../workbench/kpi-strip"
+import { SourceBadge } from "../workbench/source-badge"
 import { apiRequest, apiResponse, formatDate, jsonRequest, workspaceApi } from "@/lib/api"
 import { ActionError, MarkedText, ResourceState, Status, Title, useAction } from "../workbench/controls"
 import { PhotoInspector } from "../rayon/photo-inspector"
@@ -36,46 +38,59 @@ export function LabelWording({ text, evidence = [] }: { text: Sections; evidence
 
 export function SourceInspector({ wid, eid, id }: { wid: string; eid: string; id: string }) {
   const session = useWorkspaceSession()
+  const [selectedPhoto, setSelectedPhoto] = useState(0)
   const base = `${workspaceApi(wid)}/allergen`
   const path = `${base}/scans/${id}`
   const detail = useApiResource<ScanDetail>(path)
   const data = detail.data
   const state = data?.scan.extractionStatus
   const active = state === "QUEUED" || state === "RUNNING"
-  useOperationEvents(path, active, detail.refresh)
   if (!data || detail.error) return <ResourceState resource={detail} />
   if (data.scan.establishmentId !== eid) return <p role="alert">Étiquette introuvable dans cet établissement.</p>
   const { scan, currentRevision, evidence } = data
   const menu = `/allergenscan/w/${wid}/establishments/${eid}/menu`
   const photos = scan.photos?.length ? scan.photos : scan.assetId ? [{ assetId: scan.assetId, kind: "SOURCE", region: undefined }] : []
+  const photo = photos[selectedPhoto] ?? photos[0]
+  const asset = photo ? `${workspaceApi(wid)}/assets/${encodeURIComponent(photo.assetId)}/view` : undefined
+  const title = photo && photoTitle(photo.kind)
   const source = currentRevision?.correctedSections ?? scan.rawSections ?? {}
   return <>
     <Title eyebrow={scan.deliveryLine.delivery.supplier.name} actions={<Link className="button" href={`/allergenscan/w/${wid}/establishments/${eid}/deliveries`}>Réceptions</Link>}>{scan.deliveryLine.supplierProduct.name}</Title>
     <LabelIdentity detail={data} />
     <div className="toolbar">
       <Status tone={state === "FAILED" ? "warning" : state === "COMPLETE" ? "ok" : "pending"}>{labelStates[state ?? ""] ?? state}</Status>
-      {scan.source && <span>{scan.source === "REPLAY" ? "Démonstration · Rejeu" : scan.source === "LIVE" ? "En direct" : scan.source}</span>}
+      <SourceBadge source={scan.source} />
       {active && <button type="button" onClick={detail.refresh}>Actualiser</button>}
     </div>
+    <KpiStrip label="Preuves de la révision" metrics={[
+      { label: "Photographies", value: photos.length },
+      { label: "Mentions à vérifier", value: evidence.filter(item => item.decision === "PENDING" || item.decision === "UNREVIEWED").length },
+      { label: "Révision", value: currentRevision ? `r${currentRevision.number}` : "—" },
+      { label: "Signature", value: currentRevision?.status === "SIGNED" ? "Signée" : "En attente" },
+    ]} />
+    <OperationTimeline key={path} path={path} active={active} refresh={detail.refresh} />
     {scan.failureCode && <p className="notice">{scan.failureCode} · Reprenez une photo ou saisissez une transcription vérifiée.</p>}
     <div className="label-work">
       <section><h2>{currentRevision?.reason ? "Transcription de la révision" : "Texte relevé sur l’étiquette"}</h2>
         <LabelWording text={source} evidence={evidence} />
         <p>Date imprimée · {currentRevision?.dateWording ?? scan.dateWording ?? "Illisible ou absente"}</p>
         {currentRevision?.dateValue && <p>{currentRevision.dateKind} · {currentRevision.dateValue}</p>}
-        {currentRevision?.reason && <details className="work-details"><summary>Transcription initiale</summary><LabelWording text={scan.rawSections ?? {}} /></details>}
+        {currentRevision?.reason && <details className="work-details"><summary>Comparer les transcriptions</summary>
+          <div className="revision-diff"><div><h3>Lecture initiale</h3><LabelWording text={scan.rawSections ?? {}} /></div>
+            <div><h3>Révision {currentRevision.number}</h3><LabelWording text={source} evidence={evidence} /></div></div>
+        </details>}
       </section>
       <section><h2>Photo de la source</h2>
-        {photos.map((photo, index) => {
-          const asset = `${workspaceApi(wid)}/assets/${encodeURIComponent(photo.assetId)}/view`
-          const title = sections[photo.kind as keyof typeof sections] ?? ({ DATE: "Date imprimée", LOT: "Lot" }[photo.kind] ?? "Source")
-          return <figure key={photo.assetId}>
-            <figcaption>{title}</figcaption>
-            <PhotoInspector src={asset} alt={`Étiquette originale du lot ${scan.deliveryLine.lotCode}`}
-              selected={photo.region ? { id: photo.assetId, ordinal: index, rawText: title, box: photo.region } : undefined} />
-            <TechnicalDetails asset={asset} sha={photo.assetId === scan.assetId ? scan.sha256 : undefined} />
-          </figure>
-        })}
+        {photos.length > 1 && <div className="toolbar" aria-label="Photos de l’étiquette">{photos.map((item, index) =>
+          <button key={`${item.assetId}:${index}`} type="button" aria-pressed={photo === item} onClick={() => setSelectedPhoto(index)}>
+            {index + 1} · {photoTitle(item.kind)}
+          </button>)}</div>}
+        {photo && asset && title && <figure key={photo.assetId}>
+          <figcaption>{title}</figcaption>
+          <PhotoInspector key={selectedPhoto} src={asset} alt={`Étiquette originale du lot ${scan.deliveryLine.lotCode}`}
+            selected={photo.region ? { id: photo.assetId, ordinal: selectedPhoto, rawText: title, box: photo.region } : undefined} />
+          <TechnicalDetails asset={asset} sha={photo.assetId === scan.assetId ? scan.sha256 : undefined} />
+        </figure>}
         {!photos.length && <p>Aucune photographie disponible.</p>}
       </section>
     </div>
@@ -84,6 +99,10 @@ export function SourceInspector({ wid, eid, id }: { wid: string; eid: string; id
       etag={detail.etag} saved={detail.refresh} />}
     {currentRevision && <RevisionTimeline revision={currentRevision} scanPath={path} base={base} menu={menu} timeZone={scan.deliveryLine.delivery.establishment.timeZone} />}
   </>
+}
+
+function photoTitle(kind: string) {
+  return sections[kind as keyof typeof sections] ?? ({ DATE: "Date imprimée", LOT: "Lot" }[kind] ?? "Source")
 }
 
 function TechnicalDetails({ asset, sha }: { asset: string; sha?: string }) {

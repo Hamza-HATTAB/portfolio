@@ -5,14 +5,15 @@ import { formatDate, safeHttpUrl } from "@/lib/api"
 import { MarkedText, Status } from "../workbench/controls"
 import { sampleLabels, type Citation, type Sample } from "./types"
 
-export function SampleInspector({ sample, brandId, citationId, selectCitation }: {
-  sample: Sample; brandId: string; citationId?: string; selectCitation: (id: string) => void
+export function SampleInspector({ sample, brandId, citationId, selectCitation, openPatch }: {
+  sample: Sample; brandId: string; citationId?: string; selectCitation: (id: string) => void; openPatch?: (url: string) => (() => void) | undefined
 }) {
   const citations: Citation[] = sample.citations.length ? sample.citations : sample.citedUrls.map((url, index) => ({ id: String(index), url }))
   const match = sample.brandMatches.find(item => item.brandId === brandId)
   const selected = citations.find(item => item.id === citationId) ?? citations.find(item =>
     item.answerStart != null && item.answerEnd != null && match?.answerStart != null && match.answerEnd != null
     && item.answerStart < match.answerEnd && item.answerEnd > match.answerStart)
+  const patch = selected && openPatch?.(selected.url)
   return <div className="evidence-stack">
     <Status tone={sample.status === "OK" ? "ok" : "warning"}>{sampleLabels[sample.status] ?? sample.status}</Status>
     <h3>{sample.promptText ?? sample.promptFr}</h3>
@@ -34,5 +35,6 @@ export function SampleInspector({ sample, brandId, citationId, selectCitation }:
         {link ? <a href={link} target="_blank" rel="noreferrer">{citation.title || (redirect ? "Redirection du fournisseur" : new URL(link).hostname)} <ExternalLink size={14} aria-hidden /></a> : <span>{citation.title || citation.url}</span>}
       </li>
     })}</ul> : <p>Aucune citation enregistrée.</p>}
+    {patch && <button type="button" className="primary" onClick={patch}>Comparer le correctif à la source</button>}
   </div>
 }

@@ -120,7 +120,7 @@ export class AllergenScanController {
 
   @Get('deliveries')
   listDeliveries(@Param('wid') wid: string, @Query({ schema: deliveryQuerySchema }) query: z.infer<typeof deliveryQuerySchema>) {
-    return this.deliveries.list(wid, query.cursor);
+    return this.deliveries.list(wid, query.cursor, query.establishmentId);
   }
 
   @Post('establishments/:id/deliveries')

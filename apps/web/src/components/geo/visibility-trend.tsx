@@ -22,12 +22,16 @@ export function VisibilityTrend({ series, points, brandId, scanBase, selected, o
   const x = (index: number) => 47 + (points.length > 1 ? index / (points.length - 1) : 0.5) * (width - 72)
   const y = (rate: number) => 171 - rate * 1.48
   const brands = [series.comparisonSnapshot.primary, ...series.comparisonSnapshot.competitors]
+  const selectedIndex = points.findIndex(item => item.scanId === point?.scanId)
   return <section className="geo-trend" aria-labelledby="trend-heading">
-    <header><h2 id="trend-heading">Tendance des mentions</h2><p>{brands.map(brand => brand.name).join(" · ")}{series.comparisonSnapshot.requestedModel && ` / ${series.comparisonSnapshot.requestedModel}`}</p></header>
+    <header><h2 id="trend-heading">Tendance des mentions</h2><ul className="trend-legend">{brands.map((brand, index) => <li key={brand.id}>
+      <span className={brand.id === brandId ? "legend-active" : ""} data-line={index === 0 ? "solid" : index === 1 ? "dashed" : "dotted"} />{brand.name}
+    </li>)}</ul>{series.comparisonSnapshot.requestedModel && <p className="sampled">{series.comparisonSnapshot.requestedModel}</p>}</header>
     {points.length ? <>
       <div className="chart-scroll">
         <svg viewBox={`0 0 ${width} 199`} style={{ minWidth: Math.min(width, 1100) }} aria-hidden="true">
           {[0, 25, 50, 75, 100].map(tick => <g key={tick}><path d={`M 44 ${y(tick)} H ${width - 12}`} /><text x={3} y={y(tick) + 4}>{tick} %</text></g>)}
+          {selectedIndex >= 0 && <line className="trend-crosshair" x1={x(selectedIndex)} x2={x(selectedIndex)} y1={23} y2={171} />}
           {brands.map((brand, brandIndex) => {
             const rates = points.map(item => item.metrics.find(row => row.brandId === brand.id)?.mentionRatePercent ?? null)
             return <g key={brand.id} className={brand.id === brandId ? "series selected-series" : "series"} style={{ strokeDasharray: brandIndex ? `${3 + brandIndex} 4` : undefined }}>
@@ -54,6 +58,7 @@ export function VisibilityTrend({ series, points, brandId, scanBase, selected, o
           onClick={() => onSelect(item.scanId)}>{formatDate(item.createdAt, "Europe/Paris", true)}</button>)}
       </div>
       {point && <div className="trend-cohort">
+        <p className="sampled">{formatDate(point.createdAt, "Europe/Paris", true)}</p>
         <Status tone={metric?.successful ? "ok" : "warning"}>{metric?.successful ? runLabels[point.status] ?? point.status : "Aucune réponse exploitable"}</Status>
         <Cohort metric={metric} />
         <Link className="button" href={`${scanBase}/${point.scanId}${queryString({ marque: brandId })}`}>Ouvrir les réponses</Link>

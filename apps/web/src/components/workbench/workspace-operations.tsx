@@ -1,26 +1,18 @@
 "use client"
 
 import Link from "next/link"
-import { useRouter } from "next/navigation"
-import { useEffect, useRef } from "react"
+import { useEffect } from "react"
 import { useApiResource } from "@/hooks/use-api-resource"
-import { apiRequest, formatDate, jsonRequest, workspaceApi } from "@/lib/api"
-import { ActionError, useAction } from "./controls"
+import { formatDate, workspaceApi } from "@/lib/api"
+import { scenarios, scenarioDestination, type Scenario, type ScenarioManifest } from "@/lib/demo-scenarios"
+import { DemoLauncher } from "./demo-launcher"
+import { SourceBadge } from "./source-badge"
+import { ResourceState } from "./controls"
 import type { Product } from "./navigation"
 import { useWorkspaceSession, WorkspaceSessionStatus } from "./workspace-session"
 
-type Telemetry = { workerHeartbeat: string | null; pendingOutbox: number; oldestPendingAt?: string; evidenceFiles: number; auditEvents: number }
+type Telemetry = { checkedAt?: string; workerHeartbeat: string | null; pendingOutbox: number; oldestPendingAt?: string; evidenceFiles: number; auditEvents: number }
 type Spend = { buckets: { period: string; reservedMicroEur: string; settledMicroEur: string; unknownAttempts: number }[] }
-type Scenarios = {
-  installed: boolean
-  workerHeartbeat: string | null
-  scenarios: {
-    geo: { brandId: string; scanId: string }
-    rayon: { bayId: string; auditId: string; capturedAt: string }
-    allergen: { establishmentId: string; scanId: string }
-  } | null
-}
-
 export function WorkspaceOperations({ wid, product }: { wid: string; product: Product }) {
   const session = useWorkspaceSession()
   const base = workspaceApi(wid)
@@ -34,10 +26,15 @@ export function WorkspaceOperations({ wid, product }: { wid: string; product: Pr
     return () => clearInterval(timer)
   }, [authenticated, refreshTelemetry])
   const bucket = spend.data?.buckets[0]
+  const heartbeat = telemetry.data?.workerHeartbeat
+  const checkedAt = telemetry.data?.checkedAt
+  const worker = heartbeat && checkedAt
+    ? Date.parse(checkedAt) - Date.parse(heartbeat) <= 20_000 ? "actif" : "signal ancien"
+    : "indisponible"
   return <>
     <WorkspaceSessionStatus wid={wid} />
     {telemetry.data && <details className="work-details">
-      <summary>Architecture · Worker {telemetry.data.workerHeartbeat ? "actif" : "indisponible"} · {telemetry.data.pendingOutbox} en attente</summary>
+      <summary>Architecture · Worker {worker} · {telemetry.data.pendingOutbox} en attente</summary>
       {telemetry.data.oldestPendingAt && <p>Premier événement en attente · {formatDate(telemetry.data.oldestPendingAt)}</p>}
       <p>{telemetry.data.evidenceFiles} preuves enregistrées · {telemetry.data.auditEvents} événements d’audit</p>
       {bucket && <p>GeoRadar · {bucket.period} · {bucket.reservedMicroEur} µ€ réservés · {bucket.settledMicroEur} µ€ réglés · {bucket.unknownAttempts} facturations incertaines</p>}
@@ -48,42 +45,15 @@ export function WorkspaceOperations({ wid, product }: { wid: string; product: Pr
 }
 
 function DemoReplay({ wid, product }: { wid: string; product: Product }) {
-  const path = `${workspaceApi(wid)}/demo/scenarios`
-  const resource = useApiResource<Scenarios>(path)
-  const action = useAction()
-  const router = useRouter()
-  const pendingKeys = useRef(new Map<string, string>())
+  const resource = useApiResource<ScenarioManifest>(`${workspaceApi(wid)}/demo/scenarios`)
   const data = resource.data?.scenarios
-  if (!data) return null
-  const base = `/${product}/w/${wid}`
-  const destination = {
-    georadar: `${base}/scans`,
-    rayonpulse: `${base}/audits`,
-    allergenscan: `${base}/establishments/${data.allergen.establishmentId}/labels`,
-  }[product]
-  const completed = { georadar: data.geo.scanId, rayonpulse: data.rayon.auditId, allergenscan: data.allergen.scanId }[product]
-  const options = {
-    georadar: [["visibility", "Rejouer l’analyse Maison Valmont"]],
-    rayonpulse: [["shelf-full", "Rejouer la baie entière"], ["shelf-partial", "Rejouer la vue partielle"]],
-    allergenscan: [["brioche", "Rejouer la lecture Brioche"]],
-  }[product]
-  function start(scenario: string) {
-    void action.run(async () => {
-      const key = pendingKeys.current.get(scenario) ?? crypto.randomUUID()
-      pendingKeys.current.set(scenario, key)
-      const result = await apiRequest<{ id: string }>(`${path}/${scenario}`, jsonRequest("POST", undefined, { "Idempotency-Key": key }))
-      pendingKeys.current.delete(scenario)
-      router.push(`${destination}/${result.id}`)
-    })
-  }
-  return <details className="work-details">
-    <summary>Scénario de démonstration</summary>
-    <p>Données de démonstration · Traitement exécuté localement · Aucun appel fournisseur.</p>
-    {product === "rayonpulse" && <p>Capture du scénario · {formatDate(data.rayon.capturedAt, "Europe/Paris", true)}</p>}
-    <Link href={`${destination}/${completed}`}>Consulter le scénario terminé</Link>
-    <div className="toolbar">{options.map(([id, label]) => <button key={id} type="button"
-      disabled={!resource.data?.workerHeartbeat || action.pending} onClick={() => start(id)}>{label}</button>)}</div>
-    {!resource.data?.workerHeartbeat && <button type="button" onClick={resource.refresh}>Vérifier la disponibilité du worker</button>}
-    <ActionError error={action.error} />
-  </details>
+  const options = (Object.keys(scenarios) as Scenario[]).filter(id => scenarios[id].product === product)
+  return <section className="demo-replay" aria-label="Scénario de démonstration">
+    <div className="toolbar"><SourceBadge source="REPLAY" />
+      {data && <Link href={scenarioDestination(wid, product, data)}>Consulter le scénario terminé</Link>}
+    </div>
+    <ResourceState resource={resource} />
+    {data ? options.map(id => <DemoLauncher key={id} scenario={id} wid={wid} manifest={data} />)
+      : resource.data && <p>Les données de démonstration ne sont pas installées.</p>}
+  </section>
 }

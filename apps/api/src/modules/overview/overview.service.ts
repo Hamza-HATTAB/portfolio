@@ -9,11 +9,15 @@ export class OverviewService {
   constructor(private readonly redis: RedisService) {}
 
   async telemetry(workspaceId: string) {
-    const [workerHeartbeat, outbox, evidenceFiles, auditEvents, recentOperations] = await Promise.all([
+    const [workerHeartbeat, outbox, evidenceFiles, auditEvents, spendBucket, recentOperations] = await Promise.all([
       this.redis.readyClient?.get(WORKER_HEARTBEAT_KEY).catch(() => null),
       workspaceOutboxSummary(workspaceId),
       prisma.evidenceAsset.count({ where: { workspaceId, status: 'READY' } }),
       prisma.auditEvent.count({ where: { workspaceId } }),
+      prisma.spendBucket.findFirst({
+        where: { workspaceId }, orderBy: { period: 'desc' },
+        select: { period: true, settledMicroEur: true, reservedMicroEur: true },
+      }),
       prisma.operationEvent.findMany({
         where: { workspaceId }, orderBy: [{ createdAt: 'desc' }, { operationId: 'desc' }, { seq: 'desc' }], take: 10,
         select: { operationId: true, type: true, seq: true, createdAt: true,
@@ -24,7 +28,13 @@ export class OverviewService {
       }),
     ]);
     return {
+      checkedAt: new Date().toISOString(),
       workerHeartbeat: workerHeartbeat ?? null, ...outbox, evidenceFiles, auditEvents,
+      spendBucket: spendBucket && {
+        period: spendBucket.period,
+        settledMicroEur: spendBucket.settledMicroEur.toString(),
+        reservedMicroEur: spendBucket.reservedMicroEur.toString(),
+      },
       recentOperations: recentOperations.map(({ operation, shelfAudit, allergenScan, ...event }) => ({
         ...event, product: operation ? 'geo' : shelfAudit ? 'rayon' : 'allergen',
         source: operation?.source ?? shelfAudit?.source ?? allergenScan?.source ?? 'LEGACY_UNKNOWN',

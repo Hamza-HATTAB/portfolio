@@ -38,7 +38,7 @@ export const deliverySchema = z.object({
   }).strict()).min(1).max(200),
 }).strict();
 
-export const deliveryQuerySchema = z.object({ cursor: id.optional() }).strict();
+export const deliveryQuerySchema = z.object({ cursor: id.optional(), establishmentId: id.optional() }).strict();
 export const labelPhotosSchema = z.array(z.object({
   assetId: id,
   kind: z.enum(['INGREDIENT', 'PRECAUTIONARY', 'LOT', 'DATE']),

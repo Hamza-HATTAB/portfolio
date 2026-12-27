@@ -10,7 +10,11 @@ export function SiteNav() {
   return <header className="site-header">
     <Link className="site-home" href="/">Hamza Hattab</Link>
     <nav aria-label="Navigation principale">
-      {Object.entries(products).map(([slug, { name }]) =>
+      {pathname === "/" ? <>
+        <a href="#project-heading">Projets</a>
+        <a href="#architecture">Architecture</a>
+        <a href="https://github.com/Hamza-HATTAB">GitHub</a>
+      </> : Object.entries(products).map(([slug, { name }]) =>
         <Link key={slug} href={`/${slug}`} aria-current={pathname === `/${slug}` ? "page" : undefined}>{name}</Link>)}
       <Link href="/espaces" aria-current={pathname === "/espaces" ? "page" : undefined}>Espaces</Link>
     </nav>

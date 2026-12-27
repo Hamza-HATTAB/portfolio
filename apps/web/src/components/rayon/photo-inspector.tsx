@@ -8,11 +8,13 @@ export function PhotoInspector({ src, alt, observations = [], selected, onSelect
 }) {
   const [failed, setFailed] = useState(false)
   const [size, setSize] = useState<{ width: number; height: number }>()
+  const [zoom, setZoom] = useState(false)
   const box = selected?.box
   if (failed) return <p className="notice" role="status">Photographie indisponible.</p>
   const canCrop = box && box.w > 0 && box.h > 0 && size
   return <>
-    <div className="shelf-photo">
+    <div className="photo-viewport" data-zoom={zoom}>
+    <div className="shelf-photo" data-spotlight={!!box}>
       {/* Evidence is served by the authenticated route. Its dimensions come from the file. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={src} alt={alt} onError={() => setFailed(true)}
@@ -22,7 +24,14 @@ export function PhotoInspector({ src, alt, observations = [], selected, onSelect
         aria-pressed={selected?.id === item.id} aria-label={`Repère ${item.ordinal + 1} · ${item.rawText}`} onClick={() => onSelect(item.id)}>
         <span>{item.ordinal + 1}</span>
       </button>] : [])}
+      {!onSelect && box && <span className="photo-region static-region" aria-hidden style={{
+        left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%`,
+      }} />}
     </div>
+    </div>
+    {size && <button type="button" aria-pressed={zoom} onClick={() => setZoom(value => !value)}>
+      {zoom ? "Revenir au cadrage initial" : "Agrandir la photographie"}
+    </button>}
     {canCrop && <div className="tag-crop" role="img" aria-label={`Agrandissement : ${selected.rawText}`}
       style={{
         aspectRatio: (size.width * box.w) / (size.height * box.h),

@@ -4,6 +4,7 @@ import Link from "next/link"
 import { useApiResource } from "@/hooks/use-api-resource"
 import { apiRequest, downloadApiFile, downloadFile, formatCents, formatDate, jsonRequest, workspaceApi } from "@/lib/api"
 import { ActionError, Inspector, ResourceState, Status, Title, useAction, useSelection } from "../workbench/controls"
+import { KpiStrip } from "../workbench/kpi-strip"
 import { useWorkspaceSession } from "../workbench/workspace-session"
 import { actions, outcomes, type Store, type Task } from "./types"
 
@@ -40,6 +41,11 @@ export function TaskQueue({ wid, storeId }: { wid: string; storeId?: string }) {
   })
   return <>
     <Title eyebrow={stores.data?.find(item => item.id === selectedStore)?.name}>File de tâches</Title>
+    {tasks && <KpiStrip label="Tâches de la vue" metrics={[
+      { label: "À attribuer", value: tasks.filter(task => task.status === "OPEN").length },
+      { label: "Attribuées", value: tasks.filter(task => task.status === "ASSIGNED").length },
+      { label: "Résolues", value: tasks.filter(task => task.status === "DONE").length },
+    ]} />}
     <div className="toolbar">
       {!storeId && <label>Magasin <select value={selectedStore ?? ""} onChange={event => selection.set({ magasin: event.target.value, tache: null })}>
         <option value="">Tous les magasins</option>{stores.data?.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}

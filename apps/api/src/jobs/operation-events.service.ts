@@ -8,7 +8,7 @@ import { RedisService } from '../lib/redis.service';
 
 const heartbeatMs = 15_000;
 const replayPageSize = 100;
-const terminalTypes = ['completed', 'failed'];
+const terminalTypes = ['completed', 'partial', 'failed', 'cancelled'];
 const channelFor = (operationId: string) => `op:events:${operationId}`;
 
 export function isTerminalOperation(status: string) {
@@ -155,7 +155,11 @@ export class OperationEventsService implements OnModuleInit, OnModuleDestroy {
             for (const event of events) {
               if (observer.closed) return;
               cursor = event.seq;
-              observer.next({ id: String(event.seq), type: event.type, data: JSON.stringify(event.data) });
+              const payload = event.data && typeof event.data === 'object' && !Array.isArray(event.data)
+                ? event.data : { payload: event.data };
+              observer.next({ id: String(event.seq), type: event.type, data: JSON.stringify({
+                ...payload, createdAt: event.createdAt.toISOString(),
+              }) });
               if (terminalTypes.includes(event.type)) {
                 close();
                 return;

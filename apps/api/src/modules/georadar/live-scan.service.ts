@@ -135,6 +135,9 @@ export class LiveGeoScanService {
           });
           await tx.scanRun.update({ where: { id: operationId, workspaceId }, data: { ...output, finishedAt: new Date() } });
           await tx.jobStep.update({ where: stepWhere(job), data: { state: 'COMPLETED', resultRef: operationId, leaseToken: null, leaseUntil: null } });
+          await this.events.appendEvent(tx, workspaceId, operationId, 'progress', {
+            stage: 'geo_replay_stored', source: 'REPLAY',
+          });
           return this.events.appendEvent(tx, workspaceId, operationId, 'completed', { ...output, source: 'REPLAY' });
         });
         await event.publishAfterCommit();
