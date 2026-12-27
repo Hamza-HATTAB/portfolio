@@ -1,3 +1,4 @@
+import type { Prisma } from '../../generated/prisma/client';
 import {
   BadRequestException, ConflictException, ForbiddenException, Injectable,
   NotFoundException, PreconditionFailedException,
@@ -92,55 +93,59 @@ export class DishRevisionService {
     }
     const expectedVersion = parseIfMatchVersion(ifMatchHeader);
 
-    return allergenTransaction(async (tx) => {
-      const workspaceId = ctx.workspace.id;
-      const revision = await tx.dishRevision.findUnique({
-        where: { id: dishRevisionId, workspaceId },
-        include: {
-          ingredients: {
-            include: {
-              labelRevision: {
-                include: { successors: { select: { id: true } } },
-              },
+    return allergenTransaction(tx => this.publishRevisionInTransaction(tx, ctx, dishRevisionId, expectedVersion, new Date()));
+  }
+
+  async publishRevisionInTransaction(tx: Prisma.TransactionClient, ctx: AuthorizedWorkspaceRequest, dishRevisionId: string, expectedVersion: number, publishedAt: Date) {
+    const workspaceId = ctx.workspace.id;
+    const revision = await tx.dishRevision.findUnique({
+      where: { id: dishRevisionId, workspaceId },
+      include: {
+        ingredients: {
+          include: {
+            labelRevision: {
+              include: { successors: { select: { id: true } } },
             },
           },
         },
-      });
-      if (!revision) throw new NotFoundException('Dish revision was not found');
-      if (revision.status === 'PUBLISHED') throw new ConflictException('Published dish revisions are immutable');
-      if (revision.status !== 'DRAFT') throw new ConflictException(`Cannot publish dish revision in status ${revision.status}`);
-      if (revision.version !== expectedVersion) {
-        throw new PreconditionFailedException(`ETag mismatch: expected version ${revision.version}`);
+      },
+    });
+    if (!revision) throw new NotFoundException('Dish revision was not found');
+    if (revision.status === 'PUBLISHED') throw new ConflictException('Published dish revisions are immutable');
+    if (revision.status !== 'DRAFT') throw new ConflictException(`Cannot publish dish revision in status ${revision.status}`);
+    if (revision.recipeCompleteness !== 'COMPLETE') {
+      throw new ConflictException('Cannot publish a dish revision with PARTIAL recipe completeness');
+    }
+    if (revision.version !== expectedVersion) {
+      throw new PreconditionFailedException(`ETag mismatch: expected version ${revision.version}`);
+    }
+
+    for (const link of revision.ingredients) {
+      if (link.labelRevision.status !== 'SIGNED' || link.labelRevision.successors.length > 0) {
+        throw new ConflictException(`Source label revision ${link.labelRevisionId} is no longer active and signed`);
       }
+    }
 
-      for (const link of revision.ingredients) {
-        if (link.labelRevision.status !== 'SIGNED' || link.labelRevision.successors.length > 0) {
-          throw new ConflictException(`Source label revision ${link.labelRevisionId} is no longer active and signed`);
-        }
-      }
+    const updated = await tx.dishRevision.updateMany({
+      where: { id: dishRevisionId, workspaceId, status: 'DRAFT', version: expectedVersion },
+      data: {
+        status: 'PUBLISHED',
+        reviewedById: ctx.principal.id,
+        publishedAt,
+        version: expectedVersion + 1,
+      },
+    });
+    if (updated.count !== 1) {
+      throw new PreconditionFailedException('Dish revision was modified concurrently');
+    }
 
-      const publishedAt = new Date();
-      const updated = await tx.dishRevision.updateMany({
-        where: { id: dishRevisionId, workspaceId, status: 'DRAFT', version: expectedVersion },
-        data: {
-          status: 'PUBLISHED',
-          reviewedById: ctx.principal.id,
-          publishedAt,
-          version: expectedVersion + 1,
-        },
-      });
-      if (updated.count !== 1) {
-        throw new PreconditionFailedException('Dish revision was modified concurrently');
-      }
+    await auditAllergen(tx, ctx, 'DishRevision', dishRevisionId, 'allergen.dish_revision.published', expectedVersion + 1, {
+      dishId: revision.dishId, number: revision.number, publishedAt: publishedAt.toISOString(),
+    }, undefined, publishedAt);
 
-      await auditAllergen(tx, ctx, 'DishRevision', dishRevisionId, 'allergen.dish_revision.published', expectedVersion + 1, {
-        dishId: revision.dishId, number: revision.number, publishedAt: publishedAt.toISOString(),
-      });
-
-      return tx.dishRevision.findUniqueOrThrow({
-        where: { id: dishRevisionId },
-        include: { ingredients: true },
-      });
+    return tx.dishRevision.findUniqueOrThrow({
+      where: { id: dishRevisionId },
+      include: { ingredients: true },
     });
   }
 }

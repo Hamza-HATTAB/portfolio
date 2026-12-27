@@ -14,6 +14,15 @@ export interface OperationJob {
   input: unknown;
 }
 
+export async function workspaceOutboxSummary(workspaceId: string) {
+  const where = { workspaceId, sentAt: null };
+  const [pendingOutbox, oldest] = await Promise.all([
+    prisma.outboxEvent.count({ where }),
+    prisma.outboxEvent.findFirst({ where, select: { createdAt: true }, orderBy: { createdAt: 'asc' } }),
+  ]);
+  return { pendingOutbox, oldestPendingAt: oldest?.createdAt ?? null };
+}
+
 @Injectable()
 export class OutboxDispatcherService implements OnModuleDestroy {
   private readonly logger = new Logger(OutboxDispatcherService.name);

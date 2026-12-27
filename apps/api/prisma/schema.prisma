@@ -693,6 +693,7 @@ model AllergenEvidence {
   revision      LabelRevision    @relation(fields: [revisionId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
 
   @@index([workspaceId, revisionId])
+  @@index([workspaceId, revisionId, category])
 }
 
 model MenuDish {
@@ -731,6 +732,7 @@ model DishRevision {
   @@unique([id, establishmentId, workspaceId])
   @@unique([workspaceId, dishId, number])
   @@index([workspaceId, dishId, publishedAt])
+  @@index([workspaceId, id])
 }
 
 model DishLabel {
@@ -905,7 +907,16 @@ model Promotion {
   @@index([workspaceId, storeId, skuId, startsAt])
 }
 
+enum ShelfExecutionSource {
+  LEGACY_UNKNOWN
+  LIVE
+  REPLAY
+  FALLBACK
+}
+
 model ShelfAudit {
+  source             ShelfExecutionSource @default(LEGACY_UNKNOWN)
+  failureCode        String?
   id                 String                @id @default(uuid())
   workspaceId        String
   bayCode            String

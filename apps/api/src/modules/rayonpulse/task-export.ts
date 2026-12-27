@@ -6,6 +6,7 @@ export const taskSelection = {
   id: true, shelfAuditId: true, findingId: true, kind: true, status: true, assigneeId: true,
   storeId: true, bayId: true, ean13: true, detectedLabel: true, expectedPriceCents: true,
   shelfPriceCents: true, createdAt: true, resolvedAt: true, resolution: true, version: true,
+  shelfAudit: { select: { source: true } },
   store: { select: { code: true } }, bay: { select: { code: true } }, assignee: { select: { displayName: true } },
 } satisfies Prisma.RestockTaskSelect;
 
@@ -19,7 +20,7 @@ export function listTasks(workspaceId: string) {
 
 const columns = [
   'storeCode', 'bayCode', 'auditId', 'taskId', 'ean13', 'kind', 'status', 'assignee',
-  'expectedCents', 'observedCents', 'createdAt', 'resolvedAt',
+  'expectedCents', 'observedCents', 'createdAt', 'resolvedAt', 'source',
 ] as const;
 
 export function exportRows(tasks: Awaited<ReturnType<typeof listTasks>>) {
@@ -36,6 +37,7 @@ export function exportRows(tasks: Awaited<ReturnType<typeof listTasks>>) {
     observedCents: task.shelfPriceCents,
     createdAt: task.createdAt.toISOString(),
     resolvedAt: task.resolvedAt?.toISOString() ?? null,
+    source: task.shelfAudit.source,
   }));
 }
 

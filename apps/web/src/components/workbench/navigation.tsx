@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { Fingerprint, Radar, ScanBarcode } from "lucide-react"
+import { WorkspaceOperations } from "./workspace-operations"
 import type { ReactNode } from "react"
 
 export const products = {
@@ -31,6 +32,6 @@ export function Workspace({ product, wid, children }: { product: Product; wid: s
       <div>{links.map(link => <Link key={link.href} href={link.href} aria-current={pathname === link.href ? "page" : undefined}>{link.name}</Link>)}</div>
       <Link className="switch-space" href={`/espaces?produit=${product}`}>Changer d’espace</Link>
     </nav>
-    <main id="main-content" tabIndex={-1} className="work-main">{children}</main>
+    <main id="main-content" tabIndex={-1} className="work-main"><WorkspaceOperations wid={wid} product={product} />{children}</main>
   </div>
 }

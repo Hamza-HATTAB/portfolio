@@ -88,6 +88,6 @@ export class AssortmentService {
         expectedPriceCents: priceBySku.get(sku.id) ?? null, promotions: offers.get(sku.id) ?? [],
       };
     });
-    return { schemaVersion: 1, storeId, bayId, capturedAt: capturedAt.toISOString(), coverage, catalog };
+    return { schemaVersion: 1 as const, storeId, bayId, capturedAt: capturedAt.toISOString(), coverage, catalog };
   }
 }

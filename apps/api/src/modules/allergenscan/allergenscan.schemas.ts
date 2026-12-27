@@ -1,4 +1,4 @@
-import { parseLabelDateFr } from '@portfolio/contracts';
+import { EU_ALLERGEN_CATEGORIES, parseLabelDateFr } from '@portfolio/contracts';
 import { z } from 'zod';
 
 const rawText = (max: number) => z.string().max(max).refine((value) => !value.includes('\0'));
@@ -80,7 +80,7 @@ export const correctionSchema = z.object({
   correctedSections: sectionsSchema,
   dateWording: rawText(500).nullable().optional(),
   reason,
-  baseRevision: z.object({ id, version: z.number().int().positive() }).strict().optional(),
+  baseRevision: z.object({ id, version: z.number().int().positive() }).strict().nullable().optional(),
 }).strict();
 
 export const signSchema = z.object({
@@ -102,3 +102,5 @@ export const dishRevisionSchema = z.object({
 
 export const matrixExportSchema = z.object({ asOf: timestamp.optional(), category: text(120).optional() }).strict();
 export const matrixQuerySchema = matrixExportSchema.extend({ cursor: text(1000).optional() });
+
+export const dishEvidenceQuerySchema = z.object({ category: z.enum(EU_ALLERGEN_CATEGORIES) }).strict();

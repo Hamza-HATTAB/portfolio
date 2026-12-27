@@ -3,7 +3,7 @@ import type { Request } from 'express';
 import type { WorkspaceRole } from '../generated/prisma/enums';
 
 export type Principal =
-  | { type: 'USER'; id: string; workspaceId?: string }
+  | { type: 'USER'; id: string; workspaceId?: string; demo?: true }
   | { type: 'API_KEY'; id: string; workspaceId: string; scopes: string[] };
 
 export interface WorkspaceAccess {

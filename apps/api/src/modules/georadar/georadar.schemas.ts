@@ -49,7 +49,7 @@ export function assignPromptIds(input: z.infer<typeof revisionInputSchema>, prev
   });
 }
 
-export const scanInputSchema = z.object({ promptRevisionId: geoId }).strict();
+export const scanInputSchema = z.object({ promptRevisionId: geoId, source: z.enum(['LIVE', 'REPLAY']).optional() }).strict();
 export const scanJobInputSchema = scanInputSchema.extend({ brandId: geoId }).strict();
 
 const comparisonBrand = z.object({

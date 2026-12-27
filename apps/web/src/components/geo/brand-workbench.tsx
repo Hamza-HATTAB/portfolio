@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { useApiResource } from "@/hooks/use-api-resource"
 import { formatDate, queryString, workspaceApi } from "@/lib/api"
 import { ResourceState, RowLink, Title, useSelection } from "../workbench/controls"
+import { useWorkspaceSession } from "../workbench/workspace-session"
 import { BrandEditor, CompetitorEditor } from "./brand-editor"
 import { ScanAction } from "./prompt-editor"
 import { VisibilityTrend } from "./visibility-trend"
@@ -13,6 +14,7 @@ import { runLabels, type Brand, type PromptSet, type Run, type Series } from "./
 export function Brands({ wid }: { wid: string }) {
   const path = `${workspaceApi(wid)}/geo/brands`
   const brands = useApiResource<Brand[]>(path)
+  const session = useWorkspaceSession()
   return <>
     <Title eyebrow="Visibilité dans les réponses IA">Marques suivies</Title>
     <ResourceState resource={brands} />
@@ -23,13 +25,14 @@ export function Brands({ wid }: { wid: string }) {
         </RowLink>)}
         {!brands.data.length && <p>Aucune marque dans cet espace.</p>}
       </div>
-      <BrandEditor path={path} saved={brands.refresh} />
+      {session?.capabilities.manage && <BrandEditor path={path} saved={brands.refresh} />}
     </>}
   </>
 }
 
 export function BrandWorkbench({ wid, bid }: { wid: string; bid: string }) {
   const router = useRouter()
+  const session = useWorkspaceSession()
   const base = `/georadar/w/${wid}`
   const path = `${workspaceApi(wid)}/geo/brands/${bid}`
   const detail = useApiResource<Brand>(path)
@@ -39,7 +42,8 @@ export function BrandWorkbench({ wid, bid }: { wid: string; bid: string }) {
   const selection = useSelection()
   const revisions = sets.data?.flatMap(set => set.revisions.map(item => ({ ...item, name: set.name }))) ?? []
   const revision = revisions.find(item => item.id === selection.get("revision"))?.id ?? revisions[0]?.id
-  const trends = useApiResource<{ series: Series[] }>(detail.data ? `${path}/trends${queryString({ promptRevisionId: revision })}` : undefined)
+  const source = selection.get("source") ?? (session?.demo ? "REPLAY" : "LIVE")
+  const trends = useApiResource<{ series: Series[] }>(detail.data ? `${path}/trends${queryString({ promptRevisionId: revision, source: source === "REPLAY" ? source : undefined })}` : undefined)
   const seriesIndex = Number(selection.get("cohorte") ?? 0)
   const series = trends.data?.series[seriesIndex] ?? trends.data?.series[0]
   const from = selection.get("de")
@@ -59,6 +63,9 @@ export function BrandWorkbench({ wid, bid }: { wid: string; bid: string }) {
   return <>
     <Title eyebrow={brand.canonicalHost} actions={<Link className="button" href={`${base}/brands/${bid}/prompts`}>Jeux de requêtes</Link>}>{brand.name}</Title>
     <div className="toolbar geo-filters">
+      <label>Source <select value={source} onChange={event => selection.set({ source: event.target.value, cohorte: null, point: null })}>
+        <option value="LIVE">En direct</option><option value="REPLAY">Démonstration · Rejeu</option>
+      </select></label>
       <label>Marque <select value={bid} onChange={event => router.push(`${base}/brands/${event.target.value}`)}>
         {(brands.data?.some(other => other.id === bid) ? brands.data : [brand, ...(brands.data ?? [])]).map(other => <option key={other.id} value={other.id}>{other.name}</option>)}
       </select></label>
@@ -83,16 +90,16 @@ export function BrandWorkbench({ wid, bid }: { wid: string; bid: string }) {
         <p>Couverture · {latest ? `${latest.successful} / ${latest.attempted} réponses sourcées` : "Aucune mesure"}</p>
         <p>Coût enregistré · <span className="sampled">{cost}</span>{recordedCosts.length > 0 && recordedCosts.length < (lastSamples.data?.length ?? 0) ? " (sous-total)" : ""}</p>
       </div>
-      <ScanAction path={`${path}/scans`} href={`${base}/scans`} revision={revision} disabled={Boolean(brand.archivedAt)} />
+      {session?.capabilities.operate && <ScanAction path={`${path}/scans`} href={`${base}/scans`} revision={revision} disabled={Boolean(brand.archivedAt)} />}
     </div>
-    {!brand.archivedAt && <div className="toolbar">
+    {session?.capabilities.manage && !brand.archivedAt && <div className="toolbar">
       <BrandEditor path={path} brand={brand} saved={detail.refresh} />
       {brands.data && <CompetitorEditor path={path} brand={brand} brands={brands.data} saved={() => { detail.refresh(); trends.refresh() }} />}
     </div>}
     <section className="ruled-section"><h2>Historique des analyses</h2><ResourceState resource={runs} />
       {runs.data?.filter(run => inRange(run.createdAt)).map(run => <RowLink key={run.id} href={`${base}/scans/${run.id}`}>
         <span>{formatDate(run.createdAt, "Europe/Paris", true)}</span>
-        <span>{runLabels[run.status] ?? run.status}{run.source !== "LIVE" && " · Archive"}</span>
+        <span>{runLabels[run.status] ?? run.status}{run.source === "REPLAY" ? " · Rejeu" : run.source !== "LIVE" ? " · Archive" : ""}</span>
       </RowLink>)}
       {runs.data && !runs.data.some(run => inRange(run.createdAt)) && <p>Aucune analyse dans cette période.</p>}
     </section>

@@ -6,7 +6,10 @@ import { hashJson, IdempotencyService, requireIdempotencyKey } from '../../jobs/
 import { isTerminalOperation, lockAllergenScan, OperationEventsService } from '../../jobs/operation-events.service';
 import type { OperationJob } from '../../jobs/outbox-dispatcher.service';
 import { prisma } from '../../lib/prisma';
-import { extractStructuredVision } from '../../lib/vision';
+import { extractStructuredVision, VisionFailure } from '../../lib/vision';
+import { replayLabel } from '../../demo/label-replay.service';
+import { requireLocalReplay } from '../../demo/fixture-registry';
+import { demoManifest } from '../../demo/demo-manifest';
 import { AssetsService } from '../../media/assets.service';
 import { auditAllergen } from './allergenscan.persistence';
 import { labelPhotosSchema, visionLabelSchema } from './allergenscan.schemas';
@@ -24,9 +27,10 @@ export class LabelExtractionProcessor {
   ) {}
 
   async submit(ctx: AuthorizedWorkspaceRequest, deliveryLineId: string, assetId: string, header?: string,
-    photos?: z.infer<typeof labelPhotosSchema>) {
+    photos?: z.infer<typeof labelPhotosSchema>, replay = false) {
     const workspaceId = ctx.workspace.id;
-    const input = { deliveryLineId, assetId, ...(photos && { photos }) };
+    if (replay) requireLocalReplay(workspaceId);
+    const input = { deliveryLineId, assetId, ...(photos && { photos }), ...(replay && { source: 'REPLAY' }) };
     const inputHash = hashJson(input);
     const key = header === undefined ? inputHash : requireIdempotencyKey(header);
     let notify: (() => Promise<void>) | undefined;
@@ -44,12 +48,20 @@ export class LabelExtractionProcessor {
       if (assets.some((asset) => asset.product !== 'allergen' || !imageMime.safeParse(asset.mime).success)) {
         throw new BadRequestException('Evidence must be an AllergenScan image');
       }
+      if (replay) {
+        const entries = demoManifest().assets;
+        const expected = ['label', 'precautionary'];
+        if (assetIds.length > expected.length || assetIds.some((id, index) =>
+          assets.find(asset => asset.id === id)?.sha256 !== entries.find(entry => entry.key === expected[index])?.sha256)) {
+          throw new BadRequestException('Label images are not registered for replay');
+        }
+      }
       if (assets.reduce((total, asset) => total + (asset.byteLength ?? 0), 0) > 14 * 1024 * 1024) {
         throw new BadRequestException('Combined label images must not exceed 14 MiB');
       }
 
       const scan = await tx.allergenScan.create({ data: {
-        workspaceId, establishmentId: line.establishmentId, deliveryLineId, assetId, source: 'ASSET_VISION',
+        workspaceId, establishmentId: line.establishmentId, deliveryLineId, assetId, source: replay ? 'REPLAY' : 'ASSET_VISION',
         rawSections: {}, photos, rulesetVersion: ANNEX_II_RULESET_VERSION,
       } });
       await tx.outboxEvent.create({ data: {
@@ -86,19 +98,29 @@ export class LabelExtractionProcessor {
       for await (const chunk of image.getStream()) chunks.push(Buffer.from(chunk));
       return { imageBase64: Buffer.concat(chunks).toString('base64'), mimeType };
     }));
-    const { data, source } = await extractStructuredVision({
-      ...images[0], additionalImages: images.slice(1),
-      schema: visionLabelSchema, signal: AbortSignal.timeout(45_000),
-      prompt: 'Transcribe only text visible on this French product label. Return productName, ingredientsTextFr, '
-        + 'precautionaryTextFr, otherTextFr, and dateWording. Keep the original spelling, line breaks, and punctuation. '
-        + 'Keep precautionary statements such as "Peut contenir" and "Traces éventuelles" separate from ingredients. '
-        + 'For dateWording transcribe the date with its original introductory words or abbreviation if visible. '
-        + 'Leave unreadable or absent fields null. Do not infer a date, allergen, missing words, or a concentration.'
-        + (photos ? ` Photos in order: ${photos.map(({ kind, region, orientation }) =>
-          `${kind} (region ${JSON.stringify(region)}, EXIF orientation ${orientation ?? 'unknown'})`).join(', ')}. `
-          + 'Region coordinates are relative to the displayed image. A lot reference goes in otherTextFr.' : ''),
-      fallback: () => { throw new Error('Label vision extraction unavailable or invalid'); },
-    });
+    const replay = started.scan.source === 'REPLAY';
+    let extracted;
+    try {
+      extracted = replay ? { data: replayLabel(workspaceId, images.map(image => image.imageBase64)), source: 'REPLAY' }
+        : await extractStructuredVision({
+          ...images[0], additionalImages: images.slice(1),
+          schema: visionLabelSchema, signal: AbortSignal.timeout(45_000),
+          prompt: 'Transcribe only text visible on this French product label. Return productName, ingredientsTextFr, '
+            + 'precautionaryTextFr, otherTextFr, and dateWording. Keep the original spelling, line breaks, and punctuation. '
+            + 'Keep precautionary statements such as "Peut contenir" and "Traces éventuelles" separate from ingredients. '
+            + 'For dateWording transcribe the date with its original introductory words or abbreviation if visible. '
+            + 'Leave unreadable or absent fields null. Do not infer a date, allergen, missing words, or a concentration.'
+            + (photos ? ` Photos in order: ${photos.map(({ kind, region, orientation }) =>
+              `${kind} (region ${JSON.stringify(region)}, EXIF orientation ${orientation ?? 'unknown'})`).join(', ')}. `
+              + 'Region coordinates are relative to the displayed image. A lot reference goes in otherTextFr.' : ''),
+        });
+    } catch (error) {
+      if (!(error instanceof VisionFailure)) throw error;
+      await this.fail({ workspaceId, operationId }, 1, error.code);
+      return;
+    }
+    const { data } = extracted;
+    const source = replay ? 'REPLAY' : extracted.source === 'gemini_vision' ? 'LIVE' : 'FALLBACK';
     const sections = {
       ingredientsTextFr: data.ingredientsTextFr ?? null,
       precautionaryTextFr: data.precautionaryTextFr ?? null,
@@ -116,16 +138,15 @@ export class LabelExtractionProcessor {
       } });
       await createLabelEvidence(tx, workspaceId, revision.id, sections);
       return this.events.appendEvent(tx, workspaceId, operationId, 'completed', {
-        status: 'COMPLETE', labelRevisionId: revision.id, reviewRequired: true,
+        status: 'COMPLETE', labelRevisionId: revision.id, reviewRequired: true, source,
       }, 'allergen');
     });
     await completed?.publishAfterCommit();
   }
 
-  async fail({ workspaceId, operationId }: OperationJob, attempt: number) {
+  async fail({ workspaceId, operationId }: Pick<OperationJob, 'workspaceId' | 'operationId'>, attempt: number, failureCode = 'LABEL_EXTRACTION_FAILED') {
     const failed = await prisma.$transaction(async (tx) => {
       if (isTerminalOperation((await lockAllergenScan(tx, workspaceId, operationId)).status)) return;
-      const failureCode = 'LABEL_EXTRACTION_FAILED';
       await tx.allergenScan.update({
         where: { workspaceId, id: operationId }, data: { extractionStatus: 'FAILED', failureCode },
       });

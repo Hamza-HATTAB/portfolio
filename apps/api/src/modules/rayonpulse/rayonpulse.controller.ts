@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Headers, Param, Patch, Post, Put, Query, Req, Res, Sse, UseGuards } from '@nestjs/common';
+import { prisma } from '../../lib/prisma';
 import type { Response } from 'express';
 import type { z } from 'zod';
 import { AuthGuard } from '../../auth/auth.guard';
@@ -136,6 +137,18 @@ export class RayonPulseController {
     const result = await this.reviews.review(request, id, requireVersion(ifMatch, 'audit'), requireIdempotencyKey(key), body);
     const reviewed = result.response as { version: number };
     response.set('ETag', `"${reviewed.version}"`).status(result.statusCode).json(result.response);
+  }
+
+  @Get('tasks/assignees')
+  @Scopes()
+  @Roles('OWNER', 'MANAGER')
+  async assignees(@Param('wid') workspaceId: string) {
+    const eligible = await prisma.membership.findMany({
+      where: { workspaceId, revokedAt: null, role: { in: ['OWNER', 'MANAGER', 'OPERATOR'] } },
+      select: { user: { select: { id: true, displayName: true } } },
+      orderBy: [{ user: { displayName: 'asc' } }, { userId: 'asc' }], take: 250,
+    });
+    return eligible.map(({ user }) => user);
   }
 
   @Patch('tasks/:id')

@@ -176,19 +176,19 @@ export class GeoRadarService {
     const snapshot = comparisonSnapshotSchema.safeParse(scan.comparisonSnapshot);
     return {
       ...scan,
-      metrics: scan.source === 'LIVE' && snapshot.success
+      metrics: scan.source !== 'LEGACY_UNKNOWN' && snapshot.success
         ? scoreComparison([snapshot.data.primary, ...snapshot.data.competitors], asScored(mentions)) : null,
     };
   }
 
   async listSamples(workspaceId: string, scanRunId: string) {
-    await this.requireScan(workspaceId, scanRunId);
+    const { source } = await this.requireScan(workspaceId, scanRunId);
     const rows = await prisma.engineMention.findMany({
       where: { workspaceId, scanRunId },
       include: { citations: { orderBy: { ordinal: 'asc' } }, brandMatches: { orderBy: { brandId: 'asc' } } },
       orderBy: [...sampleOrder],
     });
-    return rows.map((row) => ({ ...row, costMicroEur: row.costMicroEur?.toString() ?? null }));
+    return rows.map((row) => ({ ...row, source, costMicroEur: row.costMicroEur?.toString() ?? null }));
   }
 
   async getPatch(workspaceId: string, scanRunId: string, id: string) {
@@ -237,7 +237,7 @@ export class GeoRadarService {
     ].join('\n');
   }
 
-  async trends(workspaceId: string, brandId: string, promptRevisionId?: string) {
+  async trends(workspaceId: string, brandId: string, promptRevisionId?: string, source: 'LIVE' | 'REPLAY' = 'LIVE') {
     await this.requireBrand(workspaceId, brandId);
     if (promptRevisionId && !await prisma.promptRevision.findFirst({
       where: { id: promptRevisionId, workspaceId, promptSet: { brandId } }, select: { id: true },
@@ -245,7 +245,7 @@ export class GeoRadarService {
 
     const scans = await prisma.scanRun.findMany({
       where: {
-        workspaceId, brandId, source: 'LIVE', ...(promptRevisionId && { promptRevisionId }),
+        workspaceId, brandId, source, ...(promptRevisionId && { promptRevisionId }),
         status: { in: ['COMPLETE', 'PARTIAL', 'FAILED', 'CANCELLED'] },
       },
       select: {
@@ -262,7 +262,7 @@ export class GeoRadarService {
     for (const scan of scans) {
       const snapshot = comparisonSnapshotSchema.safeParse(scan.comparisonSnapshot);
       if (!snapshot.success || !scan.promptRevisionId) continue;
-      const key = hashJson([scan.promptRevisionId, scan.comparisonSnapshot as Prisma.InputJsonValue]);
+      const key = hashJson([source, scan.promptRevisionId, scan.comparisonSnapshot as Prisma.InputJsonValue]);
       const group = series.get(key) ?? { promptRevisionId: scan.promptRevisionId, comparisonSnapshot: snapshot.data, points: [] };
       group.points.push({
         scanId: scan.id, createdAt: scan.createdAt, status: scan.status,
@@ -270,7 +270,7 @@ export class GeoRadarService {
       });
       series.set(key, group);
     }
-    return { brandId, series: [...series.values()] };
+    return { brandId, source, series: [...series.values()] };
   }
 
   private async requireBrand(workspaceId: string, id: string) {
@@ -280,8 +280,8 @@ export class GeoRadarService {
   }
 
   private async requireScan(workspaceId: string, id: string) {
-    if (!await prisma.scanRun.findUnique({ where: { workspaceId, id }, select: { id: true } })) {
-      throw new NotFoundException('Scan was not found');
-    }
+    const scan = await prisma.scanRun.findUnique({ where: { workspaceId, id }, select: { source: true } });
+    if (!scan) throw new NotFoundException('Scan was not found');
+    return scan;
   }
 }

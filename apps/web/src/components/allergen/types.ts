@@ -17,11 +17,15 @@ export type Evidence = {
   id: string; category: EuAllergen; substanceFr: string; section: string; sourceField: keyof Sections
   originalQuote: string; startOffset?: number; endOffset?: number; basis: string; decision: string; caveat?: string
 }
+export type PhotoRegion = { x: number; y: number; w: number; h: number }
+export type LabelPhoto = { assetId: string; kind: string; region: PhotoRegion }
 export type Scan = {
+  source?: string; photos?: LabelPhoto[]
   id: string; assetId?: string; sha256?: string; establishmentId: string; deliveryLine: DeliveryLine
   extractionStatus: string; failureCode?: string; productName?: string; rawSections: Sections
   dateWording?: string; createdAt: string; revisions?: Pick<Revision, "id" | "number" | "status" | "version">[]
 }
+export type RevisionDetail = Revision & { signer?: { displayName: string }; evidence: Evidence[] }
 export type ScanDetail = { scan: Scan; currentRevision: Revision | null; evidence: Evidence[]; activeSignedRevisionId?: string }
 export type List<T> = { items: T[]; nextCursor: string | null }
 export type Cell = {
@@ -30,7 +34,7 @@ export type Cell = {
 }
 export type Dish = {
   dishId: string; dishName: string; dishCategory: string; dishRevisionId: string; dishRevisionNumber: number
-  status: string; recipeCompleteness: string; publishedAt: string | null; cells: Cell[]
+  status: string; recipeCompleteness: string; publishedAt: string | null; cells: Cell[]; evidenceSources?: string[]
 }
 export type Matrix = List<Dish> & { establishment: Establishment; asOf: string; categories: EuAllergen[] }
 export type Affected = {

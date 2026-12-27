@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, Header, Headers, HttpCode, Param, Patch, Post, Put, Req, Res, Sse, UseGuards,
+  BadRequestException, Body, Controller, Delete, Get, Header, Headers, HttpCode, Param, Patch, Post, Put, Req, Res, Sse, UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import type { z } from 'zod';
@@ -103,7 +103,7 @@ export class GeoRadarController {
     @Param('id') brandId: string, @Headers('idempotency-key') key: string | undefined,
     @Body({ schema: scanInputSchema }) input: z.infer<typeof scanInputSchema>,
   ) {
-    const result = await this.live.submit(workspaceId, request.principal.id, requireIdempotencyKey(key), brandId, input.promptRevisionId);
+    const result = await this.live.submit(workspaceId, request.principal.id, requireIdempotencyKey(key), brandId, input.promptRevisionId, input.source);
     response.status(result.statusCode).json(result.response);
   }
 
@@ -136,7 +136,9 @@ export class GeoRadarController {
   @Get('brands/:id/trends')
   trends(@Req() request: AuthorizedWorkspaceRequest, @Param('wid') workspaceId: string, @Param('id') id: string) {
     const revision = request.query.promptRevisionId;
-    return this.geo.trends(workspaceId, id, typeof revision === 'string' ? revision : undefined);
+    const source = request.query.source;
+    if (source !== undefined && source !== 'LIVE' && source !== 'REPLAY') throw new BadRequestException('Invalid trend source');
+    return this.geo.trends(workspaceId, id, typeof revision === 'string' ? revision : undefined, source);
   }
 
   @Sse('scans/:id/events')

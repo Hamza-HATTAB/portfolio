@@ -1,8 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { EU_ALLERGEN_CATEGORIES, type EuAllergen } from '@portfolio/contracts';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { prisma } from '../../lib/prisma';
-import type { matrixExportSchema, matrixQuerySchema } from './allergenscan.schemas';
+import { labelPhotosSchema, type matrixExportSchema, type matrixQuerySchema } from './allergenscan.schemas';
 
 export interface MatrixCell {
   category: EuAllergen;
@@ -24,6 +24,14 @@ export interface MatrixDishRow {
   recipeCompleteness: string;
   publishedAt: string | null;
   cells: MatrixCell[];
+  evidenceSources: string[];
+}
+
+function provenance(source: string) {
+  if (source === 'REPLAY' || source === 'FALLBACK' || source === 'MANUAL' || source === 'LIVE') return source;
+  if (source === 'gemini_vision') return 'LIVE';
+  if (source === 'fixture_fallback') return 'FALLBACK';
+  return 'LEGACY_UNKNOWN';
 }
 
 function escapeCsvCell(value: string): string {
@@ -41,6 +49,20 @@ function formatCellCsv(cell: MatrixCell): string {
   return `${parts.join(' + ')}${substances}`;
 }
 
+const cursorSchema = z.object({
+  id: z.string(), name: z.string(), asOf: z.string().datetime(),
+  establishmentId: z.string(), category: z.string().nullable(),
+}).strict();
+
+function matrixCursor(cursor: string | undefined) {
+  if (!cursor) return;
+  try {
+    return cursorSchema.parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
+  } catch {
+    throw new BadRequestException('Invalid matrix cursor');
+  }
+}
+
 @Injectable()
 export class MatrixService {
   async getMatrix(
@@ -54,23 +76,29 @@ export class MatrixService {
     });
     if (!establishment) throw new BadRequestException('Establishment was not found');
 
-    const asOfDate = query.asOf ? new Date(query.asOf) : null;
+    const cursor = matrixCursor(query.cursor);
+    if (cursor && (cursor.establishmentId !== establishmentId || cursor.category !== (query.category ?? null)
+      || (query.asOf && new Date(query.asOf).toISOString() !== cursor.asOf))) {
+      throw new BadRequestException('Matrix cursor does not match the requested snapshot');
+    }
+    const asOfDate = new Date(query.asOf ?? cursor?.asOf ?? Date.now());
     const pageSize = 50;
 
     const dishes = await prisma.menuDish.findMany({
       where: {
         workspaceId,
         establishmentId,
-        archivedAt: null,
         category: query.category,
-        id: query.cursor ? { gt: query.cursor } : undefined,
+        OR: [{ archivedAt: null }, { archivedAt: { gt: asOfDate } }],
+        revisions: { some: { publishedAt: { lte: asOfDate } } },
+        ...(cursor && { AND: [{ OR: [{ name: { gt: cursor.name } }, { name: cursor.name, id: { gt: cursor.id } }] }] }),
       },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
       take: pageSize + 1,
       include: {
         revisions: {
           where: {
-            publishedAt: asOfDate ? { lte: asOfDate } : { not: null },
+            publishedAt: { lte: asOfDate },
           },
           orderBy: [{ publishedAt: 'desc' }, { number: 'desc' }],
           take: 1,
@@ -80,6 +108,7 @@ export class MatrixService {
                 labelRevision: {
                   include: {
                     evidence: true,
+                    scan: { select: { source: true } },
                   },
                 },
               },
@@ -148,33 +177,97 @@ export class MatrixService {
         dishCategory: dish.category,
         dishRevisionId: rev.id,
         dishRevisionNumber: rev.number,
-        status: rev.status,
+        status: rev.invalidatedAt && rev.invalidatedAt <= asOfDate ? 'REVIEW_REQUIRED' : 'PUBLISHED',
         recipeCompleteness: rev.recipeCompleteness,
         publishedAt: rev.publishedAt?.toISOString() ?? null,
         cells,
+        evidenceSources: [...new Set(rev.ingredients.map(link => provenance(link.labelRevision.scan.source)))].sort(),
       });
     }
 
+    const last = pageDishes.at(-1);
+    const asOf = asOfDate.toISOString();
     return {
       establishment,
-      asOf: (asOfDate ?? new Date()).toISOString(),
+      asOf,
       categories: [...EU_ALLERGEN_CATEGORIES],
       items,
-      nextCursor: dishes.length > pageSize ? pageDishes[pageDishes.length - 1].id : null,
+      nextCursor: dishes.length > pageSize && last ? Buffer.from(JSON.stringify({
+        id: last.id, name: last.name, establishmentId, asOf, category: query.category ?? null,
+      })).toString('base64url') : null,
     };
+  }
+
+  async dishEvidence(workspaceId: string, id: string, category: EuAllergen) {
+    const result = await prisma.dishRevision.findFirst({
+      where: { workspaceId, id, publishedAt: { not: null } },
+      select: { id: true, number: true, establishmentId: true, publishedAt: true, invalidatedAt: true,
+        dish: { select: { id: true, name: true } },
+        ingredients: {
+          where: { labelRevision: { status: 'SIGNED', evidence: { some: { category, decision: { not: 'DISMISSED' } } } } },
+          orderBy: { id: 'asc' },
+          select: { ingredientName: true, labelRevision: { include: {
+            signer: { select: { id: true, displayName: true } },
+            evidence: { where: { category, decision: { not: 'DISMISSED' } },
+              orderBy: [{ sourceField: 'asc' }, { startOffset: 'asc' }, { id: 'asc' }] },
+            scan: { select: {
+              id: true, assetId: true, photos: true, source: true,
+              asset: { select: { id: true, sha256: true, status: true } },
+              deliveryLine: { select: { lotCode: true,
+                supplierProduct: { select: { id: true, name: true } },
+                delivery: { select: { id: true, deliveryRef: true, receivedAt: true,
+                  supplier: { select: { id: true, name: true } }, establishment: { select: { id: true, timeZone: true } },
+                } },
+              } },
+            } },
+          } } },
+        },
+      },
+    });
+    if (!result) throw new NotFoundException('Published dish revision was not found');
+    const { ingredients, ...dishRevision } = result;
+
+    const photoGroups = ingredients.map(({ ingredientName, labelRevision }) => {
+      const { scan, evidence, ...revision } = labelRevision;
+      const photos = labelPhotosSchema.safeParse(scan.photos);
+      return { ingredientName, scan, evidence, revision, regions: photos.success ? photos.data : [] };
+    });
+    const relatedAssets = await prisma.evidenceAsset.findMany({
+      where: { workspaceId, id: { in: photoGroups.flatMap(group => group.regions.map(photo => photo.assetId)) },
+        product: 'allergen', status: 'READY' },
+      select: { id: true, sha256: true },
+    });
+    const assets = new Map(relatedAssets.map(asset => [asset.id, asset]));
+    return { dishRevision, category, items: photoGroups.map(({ ingredientName, scan, evidence, revision, regions }) => {
+      return { ingredientName, revision, scanId: scan.id, source: scan.source, deliveryLine: scan.deliveryLine,
+        evidence: evidence.map(item => {
+          const kind = item.section === 'OTHER' ? 'LOT' : item.section;
+          // The original seed transcription comes from the primary label before the addendum.
+          const photo = regions.find(entry => entry.kind === kind && (
+            scan.source !== 'REPLAY' || revision.number !== 1 || entry.assetId === scan.assetId
+          ) && assets.has(entry.assetId));
+          const asset = photo ? assets.get(photo.assetId)
+            : scan.asset.status === 'READY' ? scan.asset : undefined;
+          return { ...item, photo: asset ? { assetId: asset.id, sha256: asset.sha256,
+            region: photo?.region ?? null,
+          } : null };
+        }),
+      };
+    }) };
   }
 
   async exportMatrixCsv(
     workspaceId: string,
     establishmentId: string,
     query: z.infer<typeof matrixExportSchema>,
-  ): Promise<string> {
+  ) {
     const rows: MatrixDishRow[] = [];
     let cursor: string | undefined;
+    const asOf = query.asOf ?? new Date().toISOString();
     let headerMeta: { establishmentCode: string; asOf: string } | null = null;
 
     do {
-      const page = await this.getMatrix(workspaceId, establishmentId, { ...query, cursor });
+      const page = await this.getMatrix(workspaceId, establishmentId, { ...query, asOf, cursor });
       headerMeta = { establishmentCode: page.establishment.code, asOf: page.asOf };
       rows.push(...page.items);
       cursor = page.nextCursor ?? undefined;
@@ -208,6 +301,9 @@ export class MatrixService {
       lines.push([...base, ...allergenCells].map(escapeCsvCell).join(','));
     }
 
-    return `${lines.join('\r\n')}\r\n`;
+    return {
+      csv: `${lines.join('\r\n')}\r\n`,
+      evidenceSources: [...new Set(rows.flatMap(row => row.evidenceSources))].sort(),
+    };
   }
 }

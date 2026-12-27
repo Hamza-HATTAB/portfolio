@@ -7,6 +7,7 @@ import { apiRequest, formatDate, jsonRequest, queryString, workspaceApi } from "
 import { uploadEvidence } from "@/lib/evidence-upload"
 import { EvidencePicker } from "../rayon/capture"
 import { ActionError, ResourceState, RowLink, Status, Title, useAction, useSelection } from "../workbench/controls"
+import { useWorkspaceSession } from "../workbench/workspace-session"
 import { labelStates, type Establishment, type List, type Scan, type Supplier, type SupplierProduct } from "./types"
 
 export function Establishments({ wid }: { wid: string }) {
@@ -21,6 +22,7 @@ export function Establishments({ wid }: { wid: string }) {
 }
 
 export function ReceivingQueue({ wid, eid, history = false }: { wid: string; eid: string; history?: boolean }) {
+  const canReceive = useWorkspaceSession()?.capabilities.operate
   const base = `/allergenscan/w/${wid}/establishments/${eid}`
   const path = `${workspaceApi(wid)}/allergen`
   const selection = useSelection()
@@ -53,7 +55,7 @@ export function ReceivingQueue({ wid, eid, history = false }: { wid: string; eid
         return <RowLink key={scan.id} href={`${base}/labels/${scan.id}`}>
           <span><strong>{line.supplierProduct.name}</strong><small>{line.delivery.supplier.name} · lot {line.lotCode}</small></span>
           <span>{formatDate(line.delivery.receivedAt, line.delivery.establishment.timeZone)}<small>{scan.revisions?.[0] ? `Révision ${scan.revisions[0].number}` : "Révision en attente"}</small></span>
-          <Status tone={state === "SIGNED" ? "ok" : state === "FAILED" ? "warning" : "pending"}>{labelStates[state] ?? state}</Status>
+          <Status tone={state === "SIGNED" ? "ok" : state === "FAILED" ? "warning" : "pending"}>{labelStates[state] ?? state}{scan.source === "REPLAY" && " · Rejeu"}</Status>
         </RowLink>
       })}
       {scans.data?.items.length === 0 && <p>Aucune étiquette pour ces filtres.</p>}
@@ -62,7 +64,7 @@ export function ReceivingQueue({ wid, eid, history = false }: { wid: string; eid
       {cursor && <button type="button" onClick={() => selection.set({ curseur: null })}>Première page</button>}
       {scans.data?.nextCursor && <button type="button" onClick={() => selection.set({ curseur: scans.data?.nextCursor })}>Page suivante</button>}
     </div>
-    {!history && establishment && <DeliveryForm wid={wid} establishment={establishment} suppliers={suppliers.data ?? []} />}
+    {canReceive && !history && establishment && <DeliveryForm wid={wid} establishment={establishment} suppliers={suppliers.data ?? []} />}
   </>
 }
 

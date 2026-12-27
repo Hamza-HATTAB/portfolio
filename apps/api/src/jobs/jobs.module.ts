@@ -1,3 +1,4 @@
+import { GeoReplayService } from '../demo/geo-replay.service';
 import { LabelExtractionProcessor } from '../modules/allergenscan/label-extraction.processor';
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
@@ -22,7 +23,7 @@ import { OutboxDispatcherService } from './outbox-dispatcher.service';
   controllers: [EventsController, OperationsController],
   providers: [
     BudgetService, IdempotencyService, JobWorkerService, OperationEventsService,
-    OperationsService, OutboxDispatcherService, GeoCrawlerService, GroundedProvider, LiveGeoScanService,
+    OperationsService, OutboxDispatcherService, GeoReplayService, GeoCrawlerService, GroundedProvider, LiveGeoScanService,
     AssortmentService, ShelfExtractionProcessor, ShelfReviewService, LabelExtractionProcessor,
   ],
   exports: [

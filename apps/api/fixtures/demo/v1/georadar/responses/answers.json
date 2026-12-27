@@ -1,0 +1,18 @@
+{
+  "prompts": [
+    "Meilleur traiteur artisanal pour un événement d’entreprise à Lyon ?",
+    "Où commander un buffet petit-déjeuner à Lyon Presqu’île ?",
+    "Quelle boulangerie propose une livraison de pain au levain aux bureaux ?",
+    "Quels traiteurs lyonnais proposent un cocktail déjeunatoire ?",
+    "Comment comparer les buffets artisanaux pour une réunion à Lyon ?",
+    "Quel traiteur prépare une formule sucrée et salée à Lyon ?"
+  ],
+  "passages": [
+    "propose des buffets artisanaux pour les réunions et événements d’entreprise à Lyon.",
+    "prépare une formule petit-déjeuner et renseigne les modalités de livraison sur son site.",
+    "présente une sélection de pains et de viennoiseries pour les commandes groupées.",
+    "propose une formule de cocktail déjeunatoire à étudier selon le nombre d’invités.",
+    "décrit plusieurs assortiments et invite les entreprises à demander un devis.",
+    "présente une formule de buffet avec un assortiment de pièces salées et sucrées."
+  ]
+}

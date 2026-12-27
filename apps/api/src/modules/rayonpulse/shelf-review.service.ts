@@ -14,7 +14,7 @@ import { taskSelection } from './task-export';
 
 export const SHELF_REVIEW_EVENT = 'rayon.shelf.reviewed';
 
-const actionForIssue: Partial<Record<ShelfFindingIssue, RestockTaskKind>> = {
+export const actionForIssue: Partial<Record<ShelfFindingIssue, RestockTaskKind>> = {
   LOW_FACINGS: 'RESTOCK',
   NOT_OBSERVED: 'CHECK_STOCK',
   PRICE_MISMATCH: 'FIX_PRICE',
@@ -35,7 +35,7 @@ export class ShelfReviewService {
     return prisma.shelfAudit.findMany({
       where: { workspaceId },
       select: {
-        id: true, bayCode: true, bayId: true, assetId: true, capturedAt: true, coverage: true,
+        id: true, source: true, failureCode: true, bayCode: true, bayId: true, assetId: true, capturedAt: true, coverage: true,
         extractionStatus: true, reviewStatus: true, version: true, createdAt: true, updatedAt: true,
         reviewedById: true, reviewedAt: true, _count: { select: { observations: true, findings: true, tasks: true } },
         bay: { select: { store: { select: { timeZone: true } } } },

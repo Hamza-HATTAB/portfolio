@@ -14,16 +14,23 @@ type VisionImage = {
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
 };
 
+export class VisionFailure extends Error {
+  constructor(readonly code: 'PROVIDER_UNAVAILABLE' | 'PROVIDER_QUOTA_EXHAUSTED' | 'INVALID_PROVIDER_RESPONSE') {
+    super(code);
+  }
+}
+
 export async function extractStructuredVision<T>(params: VisionImage & {
   additionalImages?: VisionImage[];
   prompt: string;
   schema: z.ZodSchema<T>;
-  fallback: () => T;
+  fallback?: () => T;
   signal?: AbortSignal;
 }): Promise<{ data: T; source: 'gemini_vision' | 'fixture_fallback' }> {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || process.env.DEMO_MODE === 'fixture') {
-    return { data: params.fallback(), source: 'fixture_fallback' };
+  if (!apiKey) {
+    if (params.fallback) return { data: params.fallback(), source: 'fixture_fallback' };
+    throw new VisionFailure('PROVIDER_UNAVAILABLE');
   }
 
   try {
@@ -48,7 +55,12 @@ export async function extractStructuredVision<T>(params: VisionImage & {
     const jsonText = rawText.replace(/^```json\s*|\s*```$/g, '').trim();
     const parsed = params.schema.parse(JSON.parse(jsonText));
     return { data: parsed, source: 'gemini_vision' };
-  } catch {
-    return { data: params.fallback(), source: 'fixture_fallback' };
+  } catch (error) {
+    const failure = error as { status?: number; statusCode?: number; cause?: { status?: number } } | undefined;
+    if ([failure?.status, failure?.statusCode, failure?.cause?.status].includes(429)) {
+      throw new VisionFailure('PROVIDER_QUOTA_EXHAUSTED');
+    }
+    if (error instanceof SyntaxError || error instanceof z.ZodError) throw new VisionFailure('INVALID_PROVIDER_RESPONSE');
+    throw new VisionFailure('PROVIDER_UNAVAILABLE');
   }
 }

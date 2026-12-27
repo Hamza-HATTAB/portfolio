@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { useApiResource } from "@/hooks/use-api-resource"
 import { formatDate, workspaceApi } from "@/lib/api"
 import { ResourceState, RowLink, Status, Title, useSelection } from "../workbench/controls"
+import { useWorkspaceSession } from "../workbench/workspace-session"
 import { BayCapture } from "./capture"
 import { outcomes, type Audit, type Bay, type Store } from "./types"
 
@@ -40,6 +41,7 @@ export function Stores({ wid, storeId }: { wid: string; storeId?: string }) {
 }
 
 export function BayWorkbench({ wid, bid }: { wid: string; bid: string }) {
+  const canCapture = useWorkspaceSession()?.capabilities.operate
   const path = `${workspaceApi(wid)}/rayon`
   const base = `/rayonpulse/w/${wid}`
   const selection = useSelection()
@@ -55,12 +57,12 @@ export function BayWorkbench({ wid, bid }: { wid: string; bid: string }) {
       {bay?.name ?? (rows?.[0] ? `Baie ${rows[0].bayCode}` : "Audit de baie")}
     </Title>
     <ResourceState resource={audits} /><ResourceState resource={bays} />
-    {(audits.data || bay) && <BayCapture wid={wid} bid={bid} />}
+    {canCapture && (audits.data || bay) && <BayCapture wid={wid} bid={bid} />}
     <section className="ruled-section"><h2>Audits de la baie</h2>
       {rows?.map(item => <RowLink key={item.id} href={storeId ? `${base}/stores/${storeId}/audits/${item.id}` : `${base}/audits/${item.id}`}>
         <span>{formatDate(item.capturedAt ?? item.createdAt, store?.timeZone, true)}</span>
         <Status tone={item.extractionStatus === "FAILED" ? "warning" : item.reviewStatus === "REVIEWED" ? "ok" : "pending"}>
-          {outcomes[item.extractionStatus === "COMPLETE" ? item.reviewStatus : item.extractionStatus] ?? item.reviewStatus}
+          {outcomes[item.extractionStatus === "COMPLETE" ? item.reviewStatus : item.extractionStatus] ?? item.reviewStatus}{item.source === "REPLAY" && " · Rejeu"}
         </Status>
       </RowLink>)}
       {rows?.length === 0 && <p>Aucun audit enregistré pour cette baie.</p>}

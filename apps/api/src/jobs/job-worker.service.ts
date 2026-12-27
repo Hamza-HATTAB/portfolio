@@ -1,13 +1,14 @@
 import { LABEL_EXTRACTION_JOB, LabelExtractionProcessor } from '../modules/allergenscan/label-extraction.processor';
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { DelayedError, UnrecoverableError, Worker } from 'bullmq';
-import { GEO_LIVE_SCAN_JOB, GeoScanBusy, LiveGeoScanService } from '../modules/georadar/live-scan.service';
+import { GEO_LIVE_SCAN_JOB, GEO_REPLAY_SCAN_JOB, GeoScanBusy, LiveGeoScanService } from '../modules/georadar/live-scan.service';
 import { SHELF_EXTRACTION_JOB, ShelfExtractionProcessor } from '../modules/rayonpulse/shelf-extraction.processor';
 import { SHELF_REVIEW_EVENT, ShelfReviewService } from '../modules/rayonpulse/shelf-review.service';
-import { prisma } from '../lib/prisma';
 import { RedisService } from '../lib/redis.service';
 import { GEO_SCAN_JOB, OperationsService } from './operations.service';
 import { OPERATIONS_QUEUE, type OperationJob, OutboxDispatcherService } from './outbox-dispatcher.service';
+
+export const WORKER_HEARTBEAT_KEY = 'portfolio:worker:heartbeat';
 
 @Injectable()
 export class JobWorkerService implements OnModuleDestroy {
@@ -32,6 +33,7 @@ export class JobWorkerService implements OnModuleDestroy {
 
     const handlers = new Map<string, { run(job: OperationJob): Promise<unknown>; fail(job: OperationJob, attempt: number): Promise<unknown> }>([
       [GEO_LIVE_SCAN_JOB, this.live],
+      [GEO_REPLAY_SCAN_JOB, this.live],
       [GEO_SCAN_JOB, this.operations],
       [SHELF_EXTRACTION_JOB, this.shelfExtraction],
       [SHELF_REVIEW_EVENT, this.shelfReview],
@@ -69,26 +71,20 @@ export class JobWorkerService implements OnModuleDestroy {
     this.worker.on('error', (error) => this.logger.error(error.message));
     this.worker.on('failed', (job, error) => this.logger.warn(`Job ${job?.id} failed: ${error.message}`));
     this.dispatcher.start();
-    if (process.env.PORTFOLIO_TELEMETRY === 'true') {
-      this.heartbeat = setInterval(() => void this.reportHeartbeat(), 30_000);
-      this.heartbeat.unref();
-      void this.reportHeartbeat();
-    }
+    this.heartbeat = setInterval(() => void this.reportHeartbeat(), 10_000);
+    this.heartbeat.unref();
+    void this.worker.client.then(() => this.reportHeartbeat()).catch(() => undefined);
   }
 
   private async reportHeartbeat() {
     const connection = this.redis.readyClient;
     if (!this.worker?.isRunning() || !connection) return;
     try {
-      const [oldest, queue] = await Promise.all([
-        prisma.outboxEvent.findFirst({ where: { sentAt: null }, orderBy: { availableAt: 'asc' }, select: { createdAt: true } }),
-        this.worker.client.then(client => client.status),
-      ]);
-      if (queue !== 'ready') return;
-      console.log(JSON.stringify({
-        event: 'worker_heartbeat',
-        oldestUnsentMs: oldest ? Date.now() - oldest.createdAt.getTime() : 0,
-      }));
+      const queue = await this.worker.client;
+      if (queue.status !== 'ready') return;
+      const timestamp = new Date().toISOString();
+      await connection.set(WORKER_HEARTBEAT_KEY, timestamp, 'EX', 35);
+      if (process.env.PORTFOLIO_TELEMETRY === 'true') console.log(JSON.stringify({ event: 'worker_heartbeat', timestamp }));
     } catch {
       this.logger.warn('Worker heartbeat dependency check failed');
     }

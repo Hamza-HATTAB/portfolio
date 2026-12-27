@@ -1,5 +1,6 @@
 "use client"
 
+import { useCallback } from "react"
 import Link from "next/link"
 import { useApiResource } from "@/hooks/use-api-resource"
 import { useOperationEvents } from "@/hooks/use-operation-events"
@@ -18,7 +19,10 @@ export function ScanWorkbench({ wid, sid }: { wid: string; sid: string }) {
   const action = useAction()
   const run = scan.data
   const active = run?.status === "QUEUED" || run?.status === "RUNNING"
-  useOperationEvents(path, active, scan.refresh)
+  const { refresh: refreshScan } = scan
+  const { refresh: refreshSamples } = samples
+  const refresh = useCallback(() => { refreshScan(); refreshSamples() }, [refreshScan, refreshSamples])
+  useOperationEvents(path, active, refresh)
   const brands = run?.comparisonSnapshot ? [run.comparisonSnapshot.primary, ...run.comparisonSnapshot.competitors] : []
   const brandId = selection.get("marque") ?? run?.brandId ?? ""
   const sample = samples.data?.find(item => item.id === selection.get("reponse"))
@@ -30,8 +34,9 @@ export function ScanWorkbench({ wid, sid }: { wid: string; sid: string }) {
     <ResourceState resource={scan} />
     {run && <>
       <div className="toolbar"><Status tone={run.status === "COMPLETE" ? "ok" : active ? "pending" : "warning"}>{runLabels[run.status] ?? run.status}</Status>
+        <span>{run.source === "REPLAY" ? "Démonstration · Rejeu" : run.source === "LIVE" ? "En direct" : "Archive · Source inconnue"}</span>
         <time dateTime={run.createdAt}>{formatDate(run.createdAt, "Europe/Paris", true)}</time>
-        {active && <button type="button" onClick={() => { scan.refresh(); samples.refresh() }}>Actualiser</button>}
+        {active && <button type="button" onClick={refresh}>Actualiser</button>}
         {!!run.pages?.length && <button type="button" disabled={action.pending} onClick={() => void action.run(() => downloadApiFile(`${path}/report.md`, "analyse-georadar.md"))}>Rapport Markdown</button>}
       </div>
       <ActionError error={action.error} />

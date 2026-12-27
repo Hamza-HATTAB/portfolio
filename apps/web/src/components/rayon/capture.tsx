@@ -35,26 +35,28 @@ export function EvidencePicker({ file, choose }: { file?: File; choose: (file?: 
 
 export function BayCapture({ wid, bid }: { wid: string; bid: string }) {
   const [file, setFile] = useState<File>()
+  const [capturedAt, setCapturedAt] = useState("")
   const [coverage, setCoverage] = useState("PARTIAL")
   const action = useAction()
   const router = useRouter()
-  const staged = useRef<{ file: File; assetId: string; capturedAt: string; keys: Map<string, string> } | null>(null)
+  const staged = useRef<{ file: File; assetId: string; keys: Map<string, string> } | null>(null)
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     void action.run(async () => {
       if (!file) return
       let capture = staged.current
       if (capture?.file !== file) {
-        const capturedAt = new Date(file.lastModified || Date.now()).toISOString()
         const asset = await uploadEvidence(wid, "rayon", file)
-        capture = { file, assetId: asset.id, capturedAt, keys: new Map() }
+        capture = { file, assetId: asset.id, keys: new Map() }
         staged.current = capture
       }
-      const key = capture.keys.get(coverage) ?? crypto.randomUUID()
-      capture.keys.set(coverage, key)
-      const { assetId, capturedAt } = capture
+      const instant = new Date(capturedAt).toISOString()
+      const identity = `${coverage}:${instant}`
+      const key = capture.keys.get(identity) ?? crypto.randomUUID()
+      capture.keys.set(identity, key)
+      const { assetId } = capture
       const audit = await apiRequest<{ id: string }>(`${workspaceApi(wid)}/rayon/bays/${bid}/audits`,
-        jsonRequest("POST", { assetId, capturedAt, coverage }, { "Idempotency-Key": key }))
+        jsonRequest("POST", { assetId, capturedAt: instant, coverage }, { "Idempotency-Key": key }))
       router.push(`/rayonpulse/w/${wid}/audits/${audit.id}`)
     })
   }
@@ -62,7 +64,14 @@ export function BayCapture({ wid, bid }: { wid: string; bid: string }) {
   return <section className="capture-work">
     <h2>Photographier la baie</h2>
     <form className="work-form" onSubmit={submit}>
-      <fieldset disabled={action.pending}><legend>Photo de la baie</legend><EvidencePicker file={file} choose={setFile} /></fieldset>
+      <fieldset disabled={action.pending}><legend>Photo de la baie</legend><EvidencePicker file={file} choose={selected => {
+        setFile(selected)
+        const now = new Date()
+        setCapturedAt(new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 16))
+      }} /></fieldset>
+      <label>Date et heure de capture (heure locale)
+        <input type="datetime-local" value={capturedAt} required onChange={event => setCapturedAt(event.target.value)} disabled={action.pending} />
+      </label>
       <label>Couverture <select value={coverage} onChange={event => setCoverage(event.target.value)} disabled={action.pending}>
         <option value="PARTIAL">Vue partielle</option><option value="FULL_BAY">Baie entière</option>
       </select></label>

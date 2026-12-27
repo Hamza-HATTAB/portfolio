@@ -1,0 +1,43 @@
+{
+  "version": "v1",
+  "workspaceId": "legacy-demo",
+  "capturedAt": "2026-12-01T09:00:00.000Z",
+  "assets": [
+    {
+      "key": "shelf",
+      "product": "rayon",
+      "path": "rayonpulse/bay-a04.png",
+      "sha256": "3b391aef672b0d328e71c0939df88d4c12881e8da3c7190fa1cbbad043bcfb09"
+    },
+    {
+      "key": "label",
+      "product": "allergen",
+      "path": "allergenscan/brioche-label.png",
+      "sha256": "4e141bdc2c1a38c3f08d9e1bf23029044a95c1a19819463fa30514a1ccf8029b"
+    },
+    {
+      "key": "label-second",
+      "product": "allergen",
+      "path": "allergenscan/brioche-label-second.png",
+      "sha256": "3f9e4ba84b61d9780d4df237db9241e35ebae52da4bdda744a49262b2eae3ac7"
+    },
+    {
+      "key": "precautionary",
+      "product": "allergen",
+      "path": "allergenscan/precautionary.png",
+      "sha256": "25c859eaaf00bb116b7ce10100dee4cb444ce319a2eb6d558d7cc18d9eb36060"
+    },
+    {
+      "key": "shelf-clear",
+      "product": "rayon",
+      "path": "rayonpulse/bay-a04-clear.png",
+      "sha256": "b2b5dd6c146943a426700dec9e1f064d4fbf0368183bf403c22aa3d187a558d3"
+    },
+    {
+      "key": "shelf-ambiguous",
+      "product": "rayon",
+      "path": "rayonpulse/bay-a04-ambiguous.png",
+      "sha256": "e2657c7dcd752d773720a4ec3553e430bf056cbd0fdd08a8e0b57636745a491a"
+    }
+  ]
+}

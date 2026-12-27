@@ -1,0 +1,7 @@
+{
+  "items": [
+    { "rawText": "Muesli", "ean13": "2900400000014", "packText": "500 g", "shelfCents": 399, "facings": 1, "box": { "x": 0.1, "y": 0.7, "w": 0.2, "h": 0.1805555556 } },
+    { "rawText": "Café", "ean13": "2900400000021", "packText": "250 g", "shelfCents": 469, "promoText": "Offre tous clients", "facings": 2, "box": { "x": 0.4, "y": 0.7, "w": 0.2, "h": 0.1805555556 } },
+    { "rawText": "Thé", "ean13": "2900400000038", "packText": "80 g", "shelfCents": 289, "facings": 2, "box": { "x": 0.7, "y": 0.7, "w": 0.2, "h": 0.1805555556 } }
+  ]
+}

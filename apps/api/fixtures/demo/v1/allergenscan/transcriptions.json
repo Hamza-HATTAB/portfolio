@@ -1,0 +1,10 @@
+{
+  "original": {
+    "productName": "Brioche au beurre",
+    "ingredientsTextFr": "farine de blé, beurre (lait), œufs, sucre.",
+    "precautionaryTextFr": "Peut contenir des amandes.",
+    "otherTextFr": "Lot BR-261201 · Ferme des Monts",
+    "dateWording": "À consommer de préférence avant le 30/12/2026"
+  },
+  "correctedPrecautionary": "Peut contenir des noisettes."
+}

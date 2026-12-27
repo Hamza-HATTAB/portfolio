@@ -5,9 +5,11 @@ import { useState } from "react"
 import { useApiResource } from "@/hooks/use-api-resource"
 import { apiRequest, formatCents, formatDate, jsonRequest, workspaceApi } from "@/lib/api"
 import { ActionError, ResourceState, Title, useAction } from "../workbench/controls"
+import { useWorkspaceSession } from "../workbench/workspace-session"
 import type { Audit, Bay, Promotion, Sku, Store } from "./types"
 
 export function CatalogEditor({ wid, storeId }: { wid: string; storeId: string }) {
+  const manage = useWorkspaceSession()?.capabilities.manage
   const base = `${workspaceApi(wid)}/rayon`
   const storePath = `${base}/stores/${storeId}`
   const catalog = useApiResource<Sku[]>(`${base}/skus`)
@@ -41,7 +43,7 @@ export function CatalogEditor({ wid, storeId }: { wid: string; storeId: string }
       <tbody>{filtered?.map(item => <tr key={item.id}><th scope="row"><button type="button" aria-pressed={skuId === item.id} onClick={() => setSkuId(item.id)}>{item.productName}</button></th>
         <td>{item.ean13}</td><td>{item.packCount ?? 1} × {item.packQuantity ?? "—"} {item.packUnit}</td></tr>)}</tbody></table></div>
     {filtered?.length === 0 && <p>Aucune référence trouvée.</p>}
-    <details className="work-details"><summary>Ajouter une référence</summary>
+    {manage && <details className="work-details"><summary>Ajouter une référence</summary>
       <form className="work-form" onSubmit={action.submit(async form => {
         const ean13 = String(form.get("ean"))
         if (!isValidEan13(ean13)) throw new Error("Le chiffre de contrôle EAN-13 est invalide.")
@@ -60,11 +62,11 @@ export function CatalogEditor({ wid, storeId }: { wid: string; storeId: string }
         </div>
         <button className="primary" disabled={action.pending}>Enregistrer la référence</button><ActionError error={action.error} />
       </form>
-    </details>
+    </details>}
     <div className="catalog-columns">
       <section className="ruled-section"><h2>Prix de base du magasin</h2>
         {zone}
-        <form className="work-form" onSubmit={priceAction.submit(async form => {
+        {manage && <form className="work-form" onSubmit={priceAction.submit(async form => {
           const result = await apiRequest<{ baseCents: number }>(`${storePath}/prices`, jsonRequest("POST", {
             skuId, baseCents: Number(form.get("cents")), validFrom: String(form.get("from")), validTo: String(form.get("to")) || null,
           }))
@@ -74,7 +76,7 @@ export function CatalogEditor({ wid, storeId }: { wid: string; storeId: string }
           <label>Début d’application <input name="from" required /></label><label>Fin d’application (facultative) <input name="to" /></label>
           <button className="primary" disabled={priceAction.pending}>Enregistrer le prix</button><ActionError error={priceAction.error} />
           {savedPrice && <p role="status">Prix de base enregistré · {savedPrice}</p>}
-        </form>
+        </form>}
       </section>
       <section className="ruled-section"><h2>Promotions</h2>
         <ResourceState resource={promotions} />
@@ -82,7 +84,7 @@ export function CatalogEditor({ wid, storeId }: { wid: string; storeId: string }
           <strong>{formatCents(promo.priceCents)} · {promo.kind === "LOYALTY" ? "Fidélité" : "Sans condition"}</strong>
           <p>{promo.conditionText}</p><p>{formatDate(promo.startsAt, store?.timeZone, true)} → {formatDate(promo.endsAt, store?.timeZone, true)}</p>
         </li>)}</ul>
-        <form className="work-form" onSubmit={promoAction.submit(async form => {
+        {manage && <form className="work-form" onSubmit={promoAction.submit(async form => {
           await apiRequest(`${storePath}/promotions`, jsonRequest("POST", {
             skuId, kind: String(form.get("kind")), conditionText: String(form.get("condition")) || null,
             priceCents: Number(form.get("cents")), startsAt: String(form.get("start")), endsAt: String(form.get("end")),
@@ -94,7 +96,7 @@ export function CatalogEditor({ wid, storeId }: { wid: string; storeId: string }
           <label>Prix en centimes <input name="cents" type="number" min="1" required /></label>
           <label>Début de promotion <input name="start" required /></label><label>Fin de promotion <input name="end" required /></label>
           <button className="primary" disabled={promoAction.pending}>Enregistrer la promotion</button><ActionError error={promoAction.error} />
-        </form>
+        </form>}
       </section>
     </div>
     <section className="ruled-section"><h2>Prix conservés dans les audits</h2>

@@ -18,7 +18,10 @@
     "test:allergen": "node --test dist/test/allergenscan.e2e-spec.js",
     "test:e2e": "node scripts/test-e2e.mjs",
     "bench:prepare": "node ../../bench/prepare.ts",
-    "bench:verify": "node ../../bench/verify-invariants.ts"
+    "bench:verify": "node ../../bench/verify-invariants.ts",
+    "demo:seed": "pnpm build && node dist/src/demo/demo-cli.js seed",
+    "demo:verify": "pnpm build && node dist/src/demo/demo-cli.js verify",
+    "demo:doctor": "pnpm build && node dist/src/demo/demo-cli.js doctor"
   },
   "dependencies": {
     "@langchain/core": "^1.0.0",

@@ -7,6 +7,8 @@ import { useApiResource } from "@/hooks/use-api-resource"
 import { useOperationEvents } from "@/hooks/use-operation-events"
 import { apiRequest, apiResponse, formatDate, jsonRequest, workspaceApi } from "@/lib/api"
 import { ActionError, MarkedText, ResourceState, Status, Title, useAction } from "../workbench/controls"
+import { PhotoInspector } from "../rayon/photo-inspector"
+import { useWorkspaceSession } from "../workbench/workspace-session"
 import { RevisionTimeline } from "./revision-timeline"
 import { labelStates, sectionFields, sections, type Evidence, type ScanDetail, type Sections } from "./types"
 
@@ -33,6 +35,7 @@ export function LabelWording({ text, evidence = [] }: { text: Sections; evidence
 }
 
 export function SourceInspector({ wid, eid, id }: { wid: string; eid: string; id: string }) {
+  const session = useWorkspaceSession()
   const base = `${workspaceApi(wid)}/allergen`
   const path = `${base}/scans/${id}`
   const detail = useApiResource<ScanDetail>(path)
@@ -44,13 +47,14 @@ export function SourceInspector({ wid, eid, id }: { wid: string; eid: string; id
   if (data.scan.establishmentId !== eid) return <p role="alert">Étiquette introuvable dans cet établissement.</p>
   const { scan, currentRevision, evidence } = data
   const menu = `/allergenscan/w/${wid}/establishments/${eid}/menu`
-  const asset = scan.assetId ? `${workspaceApi(wid)}/assets/${scan.assetId}/view` : undefined
+  const photos = scan.photos?.length ? scan.photos : scan.assetId ? [{ assetId: scan.assetId, kind: "SOURCE", region: undefined }] : []
   const source = currentRevision?.correctedSections ?? scan.rawSections ?? {}
   return <>
     <Title eyebrow={scan.deliveryLine.delivery.supplier.name} actions={<Link className="button" href={`/allergenscan/w/${wid}/establishments/${eid}/deliveries`}>Réceptions</Link>}>{scan.deliveryLine.supplierProduct.name}</Title>
     <LabelIdentity detail={data} />
     <div className="toolbar">
       <Status tone={state === "FAILED" ? "warning" : state === "COMPLETE" ? "ok" : "pending"}>{labelStates[state ?? ""] ?? state}</Status>
+      {scan.source && <span>{scan.source === "REPLAY" ? "Démonstration · Rejeu" : scan.source === "LIVE" ? "En direct" : scan.source}</span>}
       {active && <button type="button" onClick={detail.refresh}>Actualiser</button>}
     </div>
     {scan.failureCode && <p className="notice">{scan.failureCode} · Reprenez une photo ou saisissez une transcription vérifiée.</p>}
@@ -62,18 +66,23 @@ export function SourceInspector({ wid, eid, id }: { wid: string; eid: string; id
         {currentRevision?.reason && <details className="work-details"><summary>Transcription initiale</summary><LabelWording text={scan.rawSections ?? {}} /></details>}
       </section>
       <section><h2>Photo de la source</h2>
-        {asset && <>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="label-photo" src={asset} alt={`Étiquette originale du lot ${scan.deliveryLine.lotCode}`} />
-          <TechnicalDetails asset={asset} sha={scan.sha256} />
-        </>}
-        {!asset && <p>Aucune photographie disponible.</p>}
+        {photos.map((photo, index) => {
+          const asset = `${workspaceApi(wid)}/assets/${encodeURIComponent(photo.assetId)}/view`
+          const title = sections[photo.kind as keyof typeof sections] ?? ({ DATE: "Date imprimée", LOT: "Lot" }[photo.kind] ?? "Source")
+          return <figure key={photo.assetId}>
+            <figcaption>{title}</figcaption>
+            <PhotoInspector src={asset} alt={`Étiquette originale du lot ${scan.deliveryLine.lotCode}`}
+              selected={photo.region ? { id: photo.assetId, ordinal: index, rawText: title, box: photo.region } : undefined} />
+            <TechnicalDetails asset={asset} sha={photo.assetId === scan.assetId ? scan.sha256 : undefined} />
+          </figure>
+        })}
+        {!photos.length && <p>Aucune photographie disponible.</p>}
       </section>
     </div>
-    {!active && <Correction path={path} detail={data} saved={detail.refresh} />}
-    {currentRevision?.status === "DRAFT" && <SignForm key={currentRevision.id} path={`${base}/label-revisions/${currentRevision.id}/sign`} detail={data}
+    {!active && session?.capabilities.review && <Correction key={`${currentRevision?.id}:${currentRevision?.version}`} path={path} detail={data} saved={detail.refresh} />}
+    {session?.capabilities.sign && currentRevision?.status === "DRAFT" && <SignForm key={currentRevision.id} path={`${base}/label-revisions/${currentRevision.id}/sign`} detail={data}
       etag={detail.etag} saved={detail.refresh} />}
-    {currentRevision && <RevisionTimeline revision={currentRevision} base={base} menu={menu} timeZone={scan.deliveryLine.delivery.establishment.timeZone} />}
+    {currentRevision && <RevisionTimeline revision={currentRevision} scanPath={path} base={base} menu={menu} timeZone={scan.deliveryLine.delivery.establishment.timeZone} />}
   </>
 }
 
@@ -83,10 +92,14 @@ function TechnicalDetails({ asset, sha }: { asset: string; sha?: string }) {
   return <details className="work-details"><summary>Détails techniques</summary>
     {sha || computed ? <p>SHA-256 <code>{sha ?? computed}</code></p>
       : <button type="button" disabled={action.pending} onClick={() => void action.run(async () => {
-        const content = await (await apiResponse(asset)).arrayBuffer()
+        const response = await apiResponse(asset)
+        const content = await response.arrayBuffer()
         if (!crypto.subtle) throw new Error("Le calcul de l’empreinte exige une connexion sécurisée.")
         const digest = await crypto.subtle.digest("SHA-256", content)
-        setComputed(Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join(""))
+        const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
+        const stored = response.headers.get("X-Evidence-Sha256")
+        if (stored && stored !== hash) throw new Error("L’empreinte conservée diffère de celle de la photo reçue.")
+        setComputed(hash)
       })}>Calculer le SHA-256 de la photo servie</button>}
     <ActionError error={action.error} />
   </details>
@@ -99,6 +112,7 @@ function Correction({ path, detail, saved }: { path: string; detail: ScanDetail;
     <form className="work-form" onSubmit={action.submit(async form => {
       await apiRequest(`${path}/revisions`, jsonRequest("POST", {
         correctedSections: Object.fromEntries(Object.keys(sectionFields).map(key => [key, String(form.get(key)) || null])),
+        baseRevision: detail.currentRevision ? { id: detail.currentRevision.id, version: detail.currentRevision.version } : null,
         dateWording: String(form.get("date")) || null, reason: String(form.get("reason")),
       }))
       saved()
@@ -109,6 +123,7 @@ function Correction({ path, detail, saved }: { path: string; detail: ScanDetail;
       <label>Date imprimée <input name="date" defaultValue={detail.currentRevision?.dateWording ?? detail.scan.dateWording} maxLength={500} /></label>
       <label>Motif de la correction <textarea name="reason" required maxLength={1000} /></label>
       <button className="primary" disabled={action.pending}>Créer une révision</button><ActionError error={action.error} />
+      {action.error && <button type="button" onClick={saved}>Recharger la révision</button>}
     </form>
   </details>
 }

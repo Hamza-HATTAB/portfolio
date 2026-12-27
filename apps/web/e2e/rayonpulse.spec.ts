@@ -7,11 +7,11 @@ import { api, expectFocusRing, expectNoPageOverflow, inspector, json, mockApi, t
 const store = { id: "lyon", code: "LY", name: "Magasin Lyon", timeZone: "Europe/Paris" } satisfies Store
 const bay = { id: "confiserie", code: "A04", name: "Baie confiserie", storeId: store.id, store } satisfies Bay
 const observation = {
-  id: "tag-1", ordinal: 0, rawText: "Chocolat noir", shelfCents: 349, ean13: "3017620422003",
-  box: { x: 0.4, y: 0.5, w: 0.3, h: 0.2 },
+  id: "tag-1", ordinal: 0, rawText: "Muesli", shelfCents: 399, ean13: "2900400000014",
+  box: { x: 0.1, y: 0.7, w: 0.2, h: 0.1805555556 },
 } satisfies Observation
 const finding = {
-  id: "price-1", observationId: observation.id, issue: "PRICE_MISMATCH", actualCents: 349, expectedCents: 299,
+  id: "price-1", observationId: observation.id, issue: "PRICE_MISMATCH", actualCents: 399, expectedCents: 349,
   reason: "Le prix affiché dépasse le prix du magasin.",
 } satisfies Finding
 const audit = {
@@ -22,12 +22,13 @@ const audit = {
 const task = {
   id: "task-1", shelfAuditId: audit.id, kind: "FIX_PRICE", status: "OPEN", ean13: observation.ean13,
   detectedLabel: observation.rawText, storeId: store.id, bayId: bay.id, store, bay,
-  expectedPriceCents: 299, shelfPriceCents: 349, createdAt: time,
+  expectedPriceCents: 349, shelfPriceCents: 399, createdAt: time,
 } satisfies Task
-const photoFixture = resolve(__dirname, "../public/fixtures/bay-a04.svg")
-const upload = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2i0AAAAASUVORK5CYII=", "base64")
+const photoFixture = resolve(__dirname, "../public/fixtures/bay-a04.png")
+
 
 test("captures a bay, reviews the photographed discrepancy, and resolves and exports its task", async ({ page }) => {
+  const upload = await readFile(photoFixture)
   const path = `${api}/rayon`
   const auditPath = `${path}/audits/${audit.id}`
   let version = 1
@@ -50,7 +51,7 @@ test("captures a bay, reviews the photographed discrepancy, and resolves and exp
       expect(route.request().postDataJSON()).toEqual({ assetId: audit.assetId, capturedAt: expect.any(String), coverage: "PARTIAL" })
       await route.fulfill({ status: 202, json: { id: audit.id } })
     },
-    [`GET ${api}/assets/${audit.assetId}/view`]: route => route.fulfill({ path: photoFixture, contentType: "image/svg+xml" }),
+    [`GET ${api}/assets/${audit.assetId}/view`]: route => route.fulfill({ path: photoFixture, contentType: "image/png" }),
     [`GET ${auditPath}`]: route => route.fulfill({
       headers: { etag: `"${version}"` },
       json: {
@@ -74,9 +75,17 @@ test("captures a bay, reviews the photographed discrepancy, and resolves and exp
       await route.fulfill({ json: { version } })
     },
     [`GET ${path}/tasks`]: route => route.fulfill({ json: reviewed ? [currentTask] : [] }),
+    [`GET ${path}/tasks/assignees`]: json([{ id: "manager", displayName: "Responsable" }]),
     [`PATCH ${path}/tasks/${task.id}`]: async route => {
+      if (currentTask.status === "OPEN") {
+        expect(route.request().postDataJSON()).toEqual({ status: "ASSIGNED", assigneeId: "manager" })
+        currentTask = { ...currentTask, status: "ASSIGNED", assigneeId: "manager", assignee: { displayName: "Responsable" } }
+        await route.fulfill({ json: currentTask })
+        return
+      }
+      expect(currentTask.status).toBe("ASSIGNED")
       expect(route.request().postDataJSON()).toEqual({ status: "DONE", resolution: "Étiquette remplacée." })
-      currentTask = { ...task, status: "DONE", resolution: "Étiquette remplacée.", resolvedAt: time }
+      currentTask = { ...currentTask, status: "DONE", resolution: "Étiquette remplacée.", resolvedAt: time }
       await route.fulfill({ json: currentTask })
     },
     [`GET ${path}/tasks/export`]: (route, url) => {
@@ -98,12 +107,12 @@ test("captures a bay, reviews the photographed discrepancy, and resolves and exp
   await page.getByRole("button", { name: "Lancer l’audit" }).press("Enter")
   await expect(page.getByRole("heading", { name: "Audit · Baie A04" })).toBeVisible()
 
-  const photoTag = page.getByRole("button", { name: "Repère 1 · Chocolat noir" })
+  const photoTag = page.getByRole("button", { name: "Repère 1 · Muesli" })
   await photoTag.press("Enter")
   await expect(page).toHaveURL(/etiquette=tag-1/)
-  await expect(page.getByRole("img", { name: "Agrandissement : Chocolat noir" })).toBeVisible()
+  await expect(page.getByRole("img", { name: "Agrandissement : Muesli" })).toBeVisible()
   await expect(page.getByText("Prix attendu lors de la capture")).toBeVisible()
-  await expect(page.getByText(/2,99\s*€/)).toBeVisible()
+  await expect(page.getByText(/3,49\s*€/)).toBeVisible()
   await expectNoPageOverflow(page)
 
   const finalize = page.getByRole("button", { name: "Finaliser la revue" })
@@ -128,7 +137,9 @@ test("captures a bay, reviews the photographed discrepancy, and resolves and exp
   await taskButton.press("Enter")
   const taskPanel = inspector(page, "Corriger le prix")
   await expect(taskPanel.getByRole("link", { name: "Voir l’audit source" })).toHaveAttribute("href", new RegExp(`audits/${audit.id}$`))
-  await taskPanel.getByLabel("Nouvel état").selectOption("DONE")
+  await expect(taskPanel.getByLabel("Résolution")).toHaveCount(0)
+  await taskPanel.getByRole("button", { name: "Me l’attribuer" }).press("Enter")
+  await expect(taskPanel.getByLabel("Résolution")).toBeVisible()
   await taskPanel.getByLabel("Résolution").fill("Étiquette remplacée.")
   await taskPanel.getByRole("button", { name: "Mettre à jour la tâche" }).press("Enter")
   await expect(taskPanel.getByText("Étiquette remplacée.")).toBeVisible()

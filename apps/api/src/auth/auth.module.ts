@@ -6,6 +6,8 @@ import { AuthService, checkBrowserOrigin } from './auth.service';
 import { RolesGuard } from './roles.guard';
 import { SESSION_COOKIE, SESSION_SECONDS } from './tokens';
 import { WorkspaceGuard } from './workspace.guard';
+import { localDemoEnabled } from '../demo/demo-config';
+import { prisma } from '../lib/prisma';
 import type { AuthorizedWorkspaceRequest } from './decorators';
 
 @Controller('v1/workspaces/:wid/me')
@@ -13,8 +15,17 @@ import type { AuthorizedWorkspaceRequest } from './decorators';
 class WorkspaceIdentityController {
   @Get()
   @Header('Cache-Control', 'no-store')
-  identity(@Req() request: AuthorizedWorkspaceRequest) {
-    return { workspaceId: request.workspace.id, userId: request.principal.id, role: request.workspace.role };
+  async identity(@Req() request: AuthorizedWorkspaceRequest) {
+    const { id: workspaceId, role } = request.workspace;
+    const workspace = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: { name: true } });
+    const demo = request.principal.type === 'USER' && request.principal.demo === true;
+    const manage = role === 'OWNER' || role === 'MANAGER';
+    const operate = manage || role === 'OPERATOR';
+    const sign = manage || role === 'REVIEWER';
+    return {
+      workspaceId, workspaceName: workspace.name, userId: request.principal.id, role, demo,
+      capabilities: { manage, operate, review: operate || sign, sign, replay: demo && localDemoEnabled() && operate },
+    };
   }
 }
 
@@ -25,9 +36,20 @@ class AuthController {
   @Post('dev-session')
   @HttpCode(200)
   @UseGuards(RateLimitGuard)
-  async devSession(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+  devSession(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    return this.setDemoSession(request, response, false);
+  }
+
+  @Post('dev-session/operator')
+  @HttpCode(200)
+  @UseGuards(RateLimitGuard)
+  operatorSession(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    return this.setDemoSession(request, response, true);
+  }
+
+  private async setDemoSession(request: Request, response: Response, operator: boolean) {
     checkBrowserOrigin(request);
-    const { token, ...membership } = await this.auth.issueDemoSession(request.id);
+    const { token, ...membership } = await this.auth.issueDemoSession(request.id, operator);
     response.setHeader('Cache-Control', 'no-store');
     response.cookie(SESSION_COOKIE, token, {
       httpOnly: true,

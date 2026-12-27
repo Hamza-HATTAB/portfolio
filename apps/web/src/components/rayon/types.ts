@@ -13,6 +13,7 @@ export type Finding = {
   actualCents?: number | null; reason: string; decision?: string | null; decisionReason?: string
 }
 export type Audit = {
+  source?: string; failureCode?: string
   id: string; bayCode: string; bayId: string | null; assetId?: string | null; createdAt: string; capturedAt?: string | null
   coverage?: ShelfCoverage; extractionStatus: string; reviewStatus: string; bay?: Bay | null; version: number
   observations?: Observation[]; findings?: Finding[]; comparisonSnapshot?: { catalog: CatalogSkuRecord[] }

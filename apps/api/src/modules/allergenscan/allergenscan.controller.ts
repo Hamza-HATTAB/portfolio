@@ -11,7 +11,7 @@ import { requireIdempotencyKey } from '../../jobs/idempotency.service';
 import { isTerminalOperation, OperationEventsService, parseOperationCursor } from '../../jobs/operation-events.service';
 import { RateLimitGuard } from '../../lib/rate-limit.guard';
 import {
-  correctionSchema, deliveryQuerySchema, deliverySchema, dishRevisionSchema, dishSchema, establishmentPatchSchema,
+  correctionSchema, dishEvidenceQuerySchema, deliveryQuerySchema, deliverySchema, dishRevisionSchema, dishSchema, establishmentPatchSchema,
   establishmentSchema, matrixExportSchema, matrixQuerySchema, productPatchSchema, productSchema,
   scanQuerySchema, scanSchema, signSchema, supplierPatchSchema, supplierSchema,
 } from './allergenscan.schemas';
@@ -249,6 +249,13 @@ export class AllergenScanController {
     res.set('ETag', `"${published.version}"`).status(200).json(published);
   }
 
+  @Get('dish-revisions/:id/evidence')
+  @Header('Cache-Control', 'private, no-store')
+  dishEvidence(@Param('wid') wid: string, @Param('id') id: string,
+    @Query({ schema: dishEvidenceQuerySchema }) query: z.infer<typeof dishEvidenceQuerySchema>) {
+    return this.matrix.dishEvidence(wid, id, query.category);
+  }
+
   @Get('establishments/:id/matrix')
   getMatrix(
     @Param('wid') wid: string,
@@ -266,7 +273,8 @@ export class AllergenScanController {
     @Query({ schema: matrixExportSchema }) query: z.infer<typeof matrixExportSchema>,
     @Res() res: Response,
   ) {
-    const csv = await this.matrix.exportMatrixCsv(wid, id, query);
+    const { csv, evidenceSources } = await this.matrix.exportMatrixCsv(wid, id, query);
+    res.setHeader('X-Evidence-Sources', evidenceSources.join(', '));
     res.attachment(`allergen-matrix-${id}.csv`).type('text/csv; charset=utf-8').send(csv);
   }
 }

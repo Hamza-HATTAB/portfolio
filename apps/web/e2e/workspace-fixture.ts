@@ -17,6 +17,14 @@ export async function mockApi(page: Page, handlers: Record<string, Handler>) {
     calls.push(key)
     const handle = handlers[key]
     if (handle) return handle(route, url)
+    if (key === `GET ${api}/me`) return route.fulfill({ json: {
+      workspaceId, workspaceName: "Atelier", role: "MANAGER", userId: "manager", demo: false,
+      capabilities: { manage: true, operate: true, review: true, sign: true, replay: false },
+    } })
+    if (key === `GET ${api}/overview/telemetry`) return route.fulfill({ json: {
+      workerHeartbeat: null, pendingOutbox: 0, recentOperations: [], evidenceFiles: 0, auditEvents: 0,
+    } })
+    if (key === `GET ${api}/overview/spend`) return route.fulfill({ json: { buckets: [] } })
 
     unhandled.push(key)
     await route.fulfill({ status: 404, json: { message: "Requête absente du scénario." } })

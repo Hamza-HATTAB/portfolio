@@ -1,15 +1,14 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { createHash, randomBytes } from 'node:crypto';
+import { ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import type { Request } from 'express';
 import { prisma } from '../lib/prisma';
 import { LEGACY_WORKSPACE_ID } from '../lib/workspace';
 import type { Principal } from './decorators';
 import {
-  DEMO_ISSUER, DEMO_SUBJECT, SESSION_SECONDS, signSession, verifyToken,
+  DEMO_ISSUER, DEMO_MANAGER_SUBJECT, DEMO_SUBJECT, SESSION_SECONDS, signSession, verifyToken,
 } from './tokens';
 import { corsOrigins } from '../lib/cors';
-
-const DEMO_IDENTITY = { issuer: DEMO_ISSUER, subject: DEMO_SUBJECT };
+import { localDemoEnabled } from '../demo/demo-config';
 
 export function checkBrowserOrigin(request: Request) {
   const origin = request.get('Origin');
@@ -20,17 +19,13 @@ export function checkBrowserOrigin(request: Request) {
 
 @Injectable()
 export class AuthService {
-  private readonly demoSecret = this.demoSigningKey();
-
   private demoSigningKey() {
     const secret = process.env.AUTH_DEMO_SECRET;
-    if (!secret) return randomBytes(32);
-    if (Buffer.byteLength(secret) < 32) throw new Error('AUTH_DEMO_SECRET must be at least 32 bytes');
-    return secret;
+    return secret && Buffer.byteLength(secret) >= 32 ? secret : undefined;
   }
 
   demoEnabled() {
-    return process.env.NODE_ENV !== 'production' || process.env.ALLOW_DEMO_AUTH === 'true';
+    return process.env.ALLOW_DEMO_AUTH === 'true';
   }
 
   async bearer(token: string): Promise<Principal | null> {
@@ -69,28 +64,46 @@ export class AuthService {
   }
 
   async session(token: string): Promise<Principal | null> {
-    if (!this.demoEnabled()) return null;
-    const claims = verifyToken(token, { secret: this.demoSecret, issuer: DEMO_ISSUER });
-    if (claims?.sub !== DEMO_SUBJECT) return null;
+    const secret = this.demoSigningKey();
+    if (!this.demoEnabled() || !secret) return null;
+    const claims = verifyToken(token, { secret, issuer: DEMO_ISSUER });
+    if (!claims || (claims.sub !== DEMO_SUBJECT && !(localDemoEnabled() && claims.sub === DEMO_MANAGER_SUBJECT))) return null;
 
     const user = await prisma.user.findUnique({
-      where: { issuer_subject: DEMO_IDENTITY },
+      where: { issuer_subject: { issuer: DEMO_ISSUER, subject: claims.sub } },
       select: { id: true },
     });
-    return user && { type: 'USER', id: user.id, workspaceId: LEGACY_WORKSPACE_ID };
+    return user && { type: 'USER', id: user.id, workspaceId: LEGACY_WORKSPACE_ID, demo: true };
   }
 
-  async issueDemoSession(requestId: string) {
+  async issueDemoSession(requestId: string, operator = false) {
     if (!this.demoEnabled()) throw new NotFoundException('Demo session endpoint is disabled');
+    const secret = this.demoSigningKey();
+    if (!secret) throw new ServiceUnavailableException('Set a stable AUTH_DEMO_SECRET of at least 32 bytes in the local API environment');
+    const manager = localDemoEnabled() && !operator;
+    const subject = manager ? DEMO_MANAGER_SUBJECT : DEMO_SUBJECT;
+    const membership = await this.provisionDemoIdentity(requestId, manager);
+    return {
+      workspaceId: membership.workspaceId,
+      role: membership.role,
+      demo: true,
+      token: signSession({
+        iss: DEMO_ISSUER, sub: subject, exp: Math.floor(Date.now() / 1000) + SESSION_SECONDS,
+      }, secret),
+    };
+  }
 
-    const membership = await prisma.$transaction(async (tx) => {
-      const user = await tx.user.upsert({
-        where: { issuer_subject: DEMO_IDENTITY },
-        update: { displayName: 'Demo operator' },
-        create: { ...DEMO_IDENTITY, displayName: 'Demo operator' },
-      });
+  async provisionDemoIdentity(requestId: string, manager: boolean) {
+    if (!this.demoEnabled() || (manager && !localDemoEnabled())) {
+      throw new NotFoundException('Demo identity provisioning is disabled');
+    }
+    const identity = { issuer: DEMO_ISSUER, subject: manager ? DEMO_MANAGER_SUBJECT : DEMO_SUBJECT };
+    const displayName = manager ? 'Responsable de démonstration (identité fictive)' : 'Demo operator';
+    return prisma.$transaction(async (tx) => {
+      await tx.user.createMany({ data: { ...identity, displayName }, skipDuplicates: true });
+      const user = await tx.user.findUniqueOrThrow({ where: { issuer_subject: identity } });
       const created = await tx.membership.createMany({
-        data: { userId: user.id, workspaceId: LEGACY_WORKSPACE_ID, role: 'OPERATOR' },
+        data: { userId: user.id, workspaceId: LEGACY_WORKSPACE_ID, role: manager ? 'MANAGER' : 'OPERATOR' },
         skipDuplicates: true,
       });
       const membership = await tx.membership.findUniqueOrThrow({
@@ -115,15 +128,5 @@ export class AuthService {
       }
       return membership;
     });
-
-    return {
-      workspaceId: membership.workspaceId,
-      role: membership.role,
-      token: signSession({
-        iss: DEMO_ISSUER,
-        sub: DEMO_SUBJECT,
-        exp: Math.floor(Date.now() / 1000) + SESSION_SECONDS,
-      }, this.demoSecret),
-    };
   }
 }

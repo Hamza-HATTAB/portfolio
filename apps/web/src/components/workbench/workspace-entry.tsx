@@ -40,6 +40,10 @@ function EntryForm() {
         const session = await apiRequest<{ workspaceId: string }>("/v1/auth/dev-session", jsonRequest("POST"))
         open(session.workspaceId)
       })}>Ouvrir la session de démonstration</button>
+      <button type="button" disabled={demo.pending || access.pending} onClick={() => void demo.run(async () => {
+        const session = await apiRequest<{ workspaceId: string }>("/v1/auth/dev-session/operator", jsonRequest("POST"))
+        open(session.workspaceId)
+      })}>Ouvrir la démonstration opérateur</button>
       <ActionError error={demo.error} />
     </section>
   </>

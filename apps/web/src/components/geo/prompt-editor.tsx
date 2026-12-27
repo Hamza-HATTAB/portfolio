@@ -5,9 +5,11 @@ import { useRouter } from "next/navigation"
 import { useApiResource } from "@/hooks/use-api-resource"
 import { apiRequest, jsonRequest, workspaceApi } from "@/lib/api"
 import { ActionError, ResourceState, Title, useAction, useSelection } from "../workbench/controls"
+import { useWorkspaceSession } from "../workbench/workspace-session"
 import type { Brand, PromptSet, Revision } from "./types"
 
 export function PromptEditor({ wid, bid }: { wid: string; bid: string }) {
+  const manage = useWorkspaceSession()?.capabilities.manage
   const base = `${workspaceApi(wid)}/geo`
   const path = `${base}/brands/${bid}`
   const brand = useApiResource<Brand>(path)
@@ -29,7 +31,7 @@ export function PromptEditor({ wid, bid }: { wid: string; bid: string }) {
           {selected?.revisions.map(item => <option key={item.id} value={item.id}>Révision {item.number}</option>)}
         </select></label>}
       </div>
-      <details className="work-details"><summary>Nouveau jeu de requêtes</summary>
+      {manage && <details className="work-details"><summary>Nouveau jeu de requêtes</summary>
         <form className="work-form" onSubmit={action.submit(async form => {
           const result = await apiRequest<PromptSet>(`${path}/prompt-sets`, jsonRequest("POST", { name: String(form.get("name")) }))
           selection.set({ jeu: result.id, revision: null })
@@ -38,11 +40,11 @@ export function PromptEditor({ wid, bid }: { wid: string; bid: string }) {
           <label>Nom du jeu <input name="name" required minLength={2} maxLength={120} /></label>
           <button className="primary" disabled={action.pending}>Créer le jeu</button><ActionError error={action.error} />
         </form>
-      </details>
+      </details>}
       {revision && <section className="ruled-section"><h2>Révision {revision.number}</h2>
         <ol className="data-lines">{revision.prompts.map(prompt => <li key={prompt.id}>{prompt.text}</li>)}</ol>
       </section>}
-      {selected && !selected.archivedAt && <RevisionForm key={`${selected.id}:${revision?.id}`} initial={revision}
+      {manage && selected && !selected.archivedAt && <RevisionForm key={`${selected.id}:${revision?.id}`} initial={revision}
         path={`${base}/prompt-sets/${selected.id}/revisions`}
         saved={id => { selection.set({ revision: id }); sets.refresh() }} />}
     </>}
@@ -77,7 +79,7 @@ export function ScanAction({ path, href, revision, disabled }: { path: string; h
       const run = await apiRequest<{ id: string }>(path, jsonRequest("POST", { promptRevisionId: revision }, { "Idempotency-Key": key }))
       sessionStorage.removeItem(storageKey)
       router.push(`${href}/${run.id}`)
-    })}>Lancer une analyse</button>
+    })}>Lancer une analyse en direct</button>
     <ActionError error={action.error} />
     {!revision && <p>Une révision est nécessaire pour lancer une analyse.</p>}
   </div>

@@ -43,6 +43,7 @@ test('Packet X1 workspace API', { timeout: 45_000 }, async (t) => {
   process.env.AUTH_JWT_AUDIENCE = audience;
   process.env.NODE_ENV = 'production';
   process.env.ALLOW_DEMO_AUTH = 'false';
+  process.env.AUTH_DEMO_SECRET = randomBytes(32).toString('hex');
   const directory = await mkdtemp(join(tmpdir(), 'portfolio-x1-evidence-'));
   process.env.EVIDENCE_STORAGE_DIR = directory;
 
@@ -172,18 +173,29 @@ test('Packet X1 workspace API', { timeout: 45_000 }, async (t) => {
     const { DEMO_ISSUER, DEMO_SUBJECT } = await import('../src/auth/tokens');
     const where = { issuer_subject: { issuer: DEMO_ISSUER, subject: DEMO_SUBJECT } };
     const previous = await prisma.user.findUnique({ where });
+    process.env.DEMO_MODE = 'fixture';
+    await assertError(await fetch(baseUrl + '/v1/auth/dev-session', { method: 'POST' }), 404);
     process.env.ALLOW_DEMO_AUTH = 'true';
     try {
       const response = await fetch(baseUrl + '/v1/auth/dev-session', { method: 'POST' });
       if (!previous) demoUserId = (await prisma.user.findUnique({ where }))?.id;
       assert.equal(response.status, 200, await response.clone().text());
-      assert.equal((await response.json()).workspaceId, 'legacy-demo');
+      const session = await response.json();
+      assert.equal(session.workspaceId, 'legacy-demo');
+      assert.equal(session.role, 'OPERATOR');
       const setCookie = response.headers.get('set-cookie');
       assert.ok(setCookie);
       for (const attribute of ['HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/v1/workspaces']) {
         assert.ok(setCookie.includes(attribute));
       }
       const headers = { Cookie: setCookie.split(';')[0] };
+      const identity = await fetch(`${baseUrl}/v1/workspaces/legacy-demo/me`, { headers });
+      assert.equal(identity.status, 200);
+      const user = await identity.json();
+      assert.equal(user.role, 'OPERATOR');
+      assert.equal(user.demo, true);
+      assert.equal(user.capabilities.manage, false);
+      assert.equal(user.capabilities.replay, false);
       await assertError(await fetch(`${baseUrl}${workspacePath('legacy-demo')}/${randomUUID()}/view`, { headers }), 404);
       await assertError(await fetch(`${baseUrl}${pathB}/${randomUUID()}/view`, { headers }), 403);
     } finally {

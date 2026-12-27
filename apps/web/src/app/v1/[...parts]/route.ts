@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from "next/server"
 
 const api = (process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001").replace(/\/+$/, "")
 const bearerCookie = "portfolio_web_access"
-const productAreas = ["geo", "rayon", "allergen", "assets", "operations"]
+const productAreas = ["geo", "rayon", "allergen", "assets", "operations", "demo", "overview"]
 const safeSegment = /^[a-zA-Z0-9_.-]{1,200}$/
-const responseHeaders = ["content-type", "content-disposition", "etag", "retry-after", "x-request-id"]
+const responseHeaders = ["content-type", "content-disposition", "etag", "retry-after", "x-request-id", "x-evidence-sha256", "x-evidence-sources"]
 
 function failure(status: number, message: string) {
   return NextResponse.json({ message }, { status, headers: { "Cache-Control": "no-store" } })
@@ -44,8 +44,9 @@ async function relay(request: NextRequest, { params }: { params: Promise<{ parts
       return workspaceCookie(NextResponse.json({ workspaceId }, { headers: { "Cache-Control": "no-store" } }), token, request, 3600)
     }
 
-    const demo = method === "POST" && parts.join("/") === "auth/dev-session"
-    const workspace = parts[0] === "workspaces" && parts.length >= 4 && productAreas.includes(parts[2])
+    const demo = method === "POST" && ["auth/dev-session", "auth/dev-session/operator"].includes(parts.join("/"))
+    const workspace = parts[0] === "workspaces" && ((method === "GET" && parts.length === 3 && parts[2] === "me")
+      || (parts.length >= 4 && productAreas.includes(parts[2])))
       && parts.every(part => safeSegment.test(part) && part !== "." && part !== "..")
     if (!demo && !workspace) return failure(404, "Ressource introuvable.")
 

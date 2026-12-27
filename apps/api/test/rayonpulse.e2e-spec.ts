@@ -366,7 +366,7 @@ test('RayonPulse workspace capture, reviews, and accountable tasks', { timeout: 
   assert.equal(await prisma.auditEvent.count({ where: { workspaceId: workspace, entityId: task.id, actorId: operator.id } }), 2);
   assert.deepEqual(await api(`${otherRayon}/tasks`), []);
 
-  const header = 'storeCode,bayCode,auditId,taskId,ean13,kind,status,assignee,expectedCents,observedCents,createdAt,resolvedAt';
+  const header = 'storeCode,bayCode,auditId,taskId,ean13,kind,status,assignee,expectedCents,observedCents,createdAt,resolvedAt,source';
   const csv = await request(`${rayon}/tasks/export?format=csv`);
   assert.equal(csv.status, 200);
   assert.match(csv.headers.get('content-type') ?? '', /^text\/csv/);

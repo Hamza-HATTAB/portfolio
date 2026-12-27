@@ -1,4 +1,6 @@
 import { HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { requireLocalReplay } from '../../demo/fixture-registry';
+import { GEO_REPLAY_HOST, GEO_REPLAY_MODEL, GeoReplayService } from '../../demo/geo-replay.service';
 import { randomUUID } from 'node:crypto';
 import { computeMentionMetrics } from '@portfolio/contracts';
 import { type Prisma } from '../../generated/prisma/client';
@@ -16,6 +18,7 @@ import { GEO_ENGINE, GroundedProvider, sampleFailure, type GroundedSample } from
 import { matchSampleBrands, type ComparisonBrand } from './mention-metrics';
 
 export const GEO_LIVE_SCAN_JOB = 'georadar.scan.live';
+export const GEO_REPLAY_SCAN_JOB = 'georadar.scan.replay';
 const step = 'scan';
 const providerStep = 'grounded-sample';
 const leaseMs = 4 * 60_000;
@@ -39,14 +42,18 @@ export class LiveGeoScanService {
     private readonly events: OperationEventsService,
     private readonly crawler: GeoCrawlerService,
     private readonly provider: GroundedProvider,
+    private readonly replay: GeoReplayService,
   ) {}
 
-  async submit(workspaceId: string, principalId: string, key: string, brandId: string, promptRevisionId: string) {
-    const input = { brandId, promptRevisionId };
+  async submit(workspaceId: string, principalId: string, key: string, brandId: string, promptRevisionId: string, source?: 'LIVE' | 'REPLAY') {
+    const replay = source === 'REPLAY';
+    if (replay) requireLocalReplay(workspaceId);
+    const jobType = replay ? GEO_REPLAY_SCAN_JOB : GEO_LIVE_SCAN_JOB;
+    const input = { brandId, promptRevisionId, ...(replay && { source }) };
     const inputHash = hashJson(input);
     let notify: (() => Promise<void>) | undefined;
     const result = await this.idempotency.executeIdempotent({
-      workspaceId, principalId, key, requestHash: inputHash, operation: GEO_LIVE_SCAN_JOB,
+      workspaceId, principalId, key, requestHash: inputHash, operation: jobType,
     }, async (tx) => {
       await lockActiveBrand(tx, workspaceId, brandId);
       const revision = await tx.promptRevision.findFirst({
@@ -59,21 +66,24 @@ export class LiveGeoScanService {
         where: { workspaceId, archivedAt: null, competitorOf: { some: { workspaceId, brandId } } },
         select: brandFields, orderBy: { id: 'asc' },
       });
+      if (replay && (primary.canonicalHost !== GEO_REPLAY_HOST || !revision.id.startsWith('demo-v1-prompt-revision-'))) {
+        throw new NotFoundException('No replay fixture is registered for this prompt revision');
+      }
       const scan = await tx.scanRun.create({
         data: {
-          brandId, workspaceId, promptRevisionId, source: 'LIVE', status: 'QUEUED',
-          comparisonSnapshot: { primary, competitors, requestedModel: this.provider.requestedModel },
+          brandId, workspaceId, promptRevisionId, source: replay ? 'REPLAY' : 'LIVE', status: 'QUEUED',
+          comparisonSnapshot: { primary, competitors, requestedModel: replay ? GEO_REPLAY_MODEL : this.provider.requestedModel },
         },
       });
       await tx.jobStep.create({ data: { workspaceId, operationId: scan.id, step, inputHash } });
       await tx.outboxEvent.create({
         data: {
-          workspaceId, type: GEO_LIVE_SCAN_JOB, aggregateId: scan.id, aggregateVersion: 1,
+          workspaceId, type: jobType, aggregateId: scan.id, aggregateVersion: 1,
           payload: { inputHash, input },
         },
       });
       const statusUrl = `/v1/workspaces/${encodeURIComponent(workspaceId)}/geo/scans/${scan.id}`;
-      const response = { id: scan.id, status: scan.status, statusUrl, eventsUrl: `${statusUrl}/events` };
+      const response = { id: scan.id, status: scan.status, statusUrl, eventsUrl: `${statusUrl}/events`, ...(replay && { source: scan.source }) };
       const event = await this.events.appendEvent(tx, workspaceId, scan.id, 'queued', response);
       notify = event.publishAfterCommit;
       return { statusCode: 202, response };
@@ -97,7 +107,7 @@ export class LiveGeoScanService {
         throw new GeoScanBusy(current.leaseUntil.getTime());
       }
       const scan = await tx.scanRun.findUniqueOrThrow({
-        where: { id: operationId, workspaceId, brandId: input.brandId, source: 'LIVE', promptRevisionId: input.promptRevisionId },
+        where: { id: operationId, workspaceId, brandId: input.brandId, source: input.source ?? 'LIVE', promptRevisionId: input.promptRevisionId },
         select: { comparisonSnapshot: true, promptRevision: { select: { prompts: true } } },
       });
       const snapshot = comparisonSnapshotSchema.required({ requestedModel: true }).parse(scan.comparisonSnapshot);
@@ -117,6 +127,19 @@ export class LiveGeoScanService {
     try {
       await claimed.notify?.();
       const { primary, competitors, requestedModel } = claimed.snapshot;
+      if (input.source === 'REPLAY') {
+        const event = await prisma.$transaction(async tx => {
+          await this.lockClaim(tx, job, token);
+          const output = await this.replay.persist(tx, {
+            workspaceId, scanRunId: operationId, brands: [primary, ...competitors], prompts: claimed.prompts, at: new Date(), variant: 3,
+          });
+          await tx.scanRun.update({ where: { id: operationId, workspaceId }, data: { ...output, finishedAt: new Date() } });
+          await tx.jobStep.update({ where: stepWhere(job), data: { state: 'COMPLETED', resultRef: operationId, leaseToken: null, leaseUntil: null } });
+          return this.events.appendEvent(tx, workspaceId, operationId, 'completed', { ...output, source: 'REPLAY' });
+        });
+        await event.publishAfterCommit();
+        return;
+      }
       await this.savePages(job, token, primary.homeUrl);
       for (const [index, prompt] of claimed.prompts.entries()) {
         await this.samplePrompt(job, token, prompt, index + 1, requestedModel, [primary, ...competitors]);
@@ -324,7 +347,7 @@ export class LiveGeoScanService {
         where: stepWhere(job), data: { state: 'FAILED', attempts, leaseToken: null, leaseUntil: null },
       });
       await tx.scanRun.update({
-        where: { id: operationId, workspaceId, source: 'LIVE' }, data: { status: 'FAILED', finishedAt: new Date(), failureCode },
+        where: { id: operationId, workspaceId }, data: { status: 'FAILED', finishedAt: new Date(), failureCode },
       });
       return this.events.appendEvent(tx, workspaceId, operationId, 'failed', { status: 'FAILED', failureCode });
     });

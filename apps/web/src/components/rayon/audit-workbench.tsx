@@ -5,12 +5,14 @@ import { useApiResource } from "@/hooks/use-api-resource"
 import { useOperationEvents } from "@/hooks/use-operation-events"
 import { formatCents, formatDate, workspaceApi } from "@/lib/api"
 import { ResourceState, Status, Title, useSelection } from "../workbench/controls"
+import { useWorkspaceSession } from "../workbench/workspace-session"
 import { DecisionPanel, FindingEvidence } from "./decision-panel"
 import { PhotoInspector } from "./photo-inspector"
 import { outcomes, type Audit, type Finding } from "./types"
 
 export function AuditWorkbench({ wid, aid, storeId }: { wid: string; aid: string; storeId?: string }) {
   const base = `/rayonpulse/w/${wid}`
+  const canReview = useWorkspaceSession()?.capabilities.review
   const path = `${workspaceApi(wid)}/rayon/audits/${aid}`
   const resource = useApiResource<Audit>(path)
   const audit = resource.data
@@ -30,10 +32,12 @@ export function AuditWorkbench({ wid, aid, storeId }: { wid: string; aid: string
     <Title eyebrow={audit.bay?.store?.name} actions={<Link className="button" href={`${base}/tasks`}>File de tâches</Link>}>Audit · Baie {audit.bayCode}</Title>
     <div className="toolbar">
       <Status tone={state === "REVIEWED" || state === "NO_FINDINGS" ? "ok" : state === "FAILED" || state === "REVIEW_REQUIRED" ? "warning" : "pending"}>{outcomes[state] ?? state}</Status>
+      {audit.source && <span>{audit.source === "REPLAY" ? "Démonstration · Rejeu" : audit.source === "LIVE" ? "En direct" : audit.source}</span>}
       <time dateTime={audit.capturedAt ?? audit.createdAt}>{formatDate(audit.capturedAt ?? audit.createdAt, audit.bay?.store?.timeZone, true)}</time>
       {audit.coverage && <span>{audit.coverage === "FULL_BAY" ? "Baie entière" : "Vue partielle"}</span>}
       {active && <button type="button" onClick={resource.refresh}>Actualiser</button>}
     </div>
+    {audit.failureCode && <p className="notice">{audit.failureCode}</p>}
     <div className="shelf-work">
       <section className="photo-work"><h2>Photographie du rayon</h2>
         {audit.assetId && <PhotoInspector key={audit.assetId} src={`${workspaceApi(wid)}/assets/${audit.assetId}/view`}
@@ -47,8 +51,8 @@ export function AuditWorkbench({ wid, aid, storeId }: { wid: string; aid: string
       </section>
       <div className="shelf-review">
         {(finding || selectedObservation) && <FindingEvidence audit={audit} finding={finding} observation={selectedObservation} />}
-        <DecisionPanel key={audit.version} audit={audit} endpoint={path} etag={resource.etag}
-          selected={finding} select={selectFinding} refreshed={resource.refresh} />
+        {canReview && <DecisionPanel key={audit.version} audit={audit} endpoint={path} etag={resource.etag}
+          selected={finding} select={selectFinding} refreshed={resource.refresh} />}
         {audit.reviewStatus === "REVIEWED" && <ul className="data-lines">{audit.findings?.filter(item => item.decision).map(item =>
           <li key={item.id}><button type="button" onClick={() => selectFinding(item)}>{outcomes[item.decision ?? ""]} · {item.reason}</button></li>)}</ul>}
       </div>

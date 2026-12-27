@@ -18,6 +18,7 @@ COPY packages/contracts/src ./packages/contracts/src
 COPY apps/api/nest-cli.json apps/api/prisma.config.ts apps/api/tsconfig.json ./apps/api/
 COPY apps/api/prisma ./apps/api/prisma
 COPY apps/api/src ./apps/api/src
+COPY apps/api/fixtures ./apps/api/fixtures
 RUN pnpm build:contracts \
   && pnpm --filter api prisma:generate \
   && pnpm build:api
@@ -39,6 +40,7 @@ COPY --from=production-deps /app/apps/api/package.json ./apps/api/package.json
 COPY --from=production-deps /app/packages/contracts/package.json ./packages/contracts/package.json
 COPY --from=build /app/packages/contracts/dist ./packages/contracts/dist
 COPY --from=build /app/apps/api/dist/src ./apps/api/dist/src
+COPY --from=build /app/apps/api/fixtures ./apps/api/fixtures
 WORKDIR /app/apps/api
 RUN install -d -m 0700 -o node -g node var/evidence
 USER node

@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const DEMO_ISSUER = 'urn:portfolio:demo-session';
 export const DEMO_SUBJECT = 'legacy-demo-operator';
+export const DEMO_MANAGER_SUBJECT = 'legacy-demo-manager';
 export const SESSION_COOKIE = 'portfolio_dev_session';
 export const SESSION_SECONDS = 60 * 60;
 

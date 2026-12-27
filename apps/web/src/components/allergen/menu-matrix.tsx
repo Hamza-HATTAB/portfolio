@@ -3,13 +3,15 @@
 import { EU_ALLERGEN_LABELS_FR } from "@portfolio/contracts"
 import { AlertCircle, Check, Eye, Minus } from "lucide-react"
 import Link from "next/link"
-import { useEffect, useRef, useState, type KeyboardEvent } from "react"
+import { useRef, useState, type KeyboardEvent } from "react"
 import { useApiResource } from "@/hooks/use-api-resource"
-import { apiErrorMessage, apiRequest, downloadApiFile, formatDate, queryString, workspaceApi } from "@/lib/api"
+import { downloadApiFile, formatDate, queryString, workspaceApi } from "@/lib/api"
 import { ActionError, Inspector, ResourceState, Status, Title, useAction, useSelection } from "../workbench/controls"
+import { PhotoInspector } from "../rayon/photo-inspector"
+import { useWorkspaceSession } from "../workbench/workspace-session"
 import { DishEditor } from "./dish-editor"
-import { LabelIdentity, LabelWording } from "./source-inspector"
-import { labelStates, sections, type Cell, type Evidence, type List, type Matrix, type Scan, type ScanDetail } from "./types"
+import { LabelWording } from "./source-inspector"
+import { labelStates, sections, type Cell, type Evidence, type Matrix, type RevisionDetail, type DeliveryLine, type PhotoRegion } from "./types"
 
 export function cellText(cell: Cell) {
   return [
@@ -25,6 +27,7 @@ export function CellStatus({ cell }: { cell: Cell }) {
 }
 
 export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
+  const session = useWorkspaceSession()
   const base = `${workspaceApi(wid)}/allergen`
   const path = `${base}/establishments/${eid}/matrix`
   const selection = useSelection()
@@ -66,7 +69,7 @@ export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
       <button type="button" disabled={!data || action.pending} onClick={() => void action.run(() =>
         downloadApiFile(`${path}/export.csv${queryString({ asOf: asOf ?? data?.asOf, category })}`, "matrice-allergenes.csv")
       )}>Exporter CSV</button>
-      {audience === "interne" && !asOf && data && <button className="primary" type="button" onClick={() => selection.set({ modifier: "nouveau", plat: null, allergene: null })}>Ajouter un plat</button>}
+      {audience === "interne" && !asOf && session?.capabilities.manage && data && <button className="primary" type="button" onClick={() => selection.set({ modifier: "nouveau", plat: null, allergene: null })}>Ajouter un plat</button>}
     </div>
     <form className="toolbar" key={`${asOf}:${category}`} onSubmit={event => {
       event.preventDefault()
@@ -87,9 +90,9 @@ export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
           <caption className="sr-only">Allergènes déclarés par plat</caption>
           <thead><tr><th scope="col" className="dish-column">Plat</th>{data.categories.map(value => <th key={value} scope="col">{EU_ALLERGEN_LABELS_FR[value]}</th>)}</tr></thead>
           <tbody>{rows.map((dish, row) => <tr key={dish.dishId}>
-            <th scope="row" className="dish-column"><strong>{dish.dishName}</strong><small>{dish.dishCategory} · r{dish.dishRevisionNumber}</small>
+            <th scope="row" className="dish-column"><strong>{dish.dishName}</strong><small>{dish.dishCategory} · r{dish.dishRevisionNumber}{dish.evidenceSources?.includes("REPLAY") && " · Rejeu"}</small>
               {audience === "interne" && <><Status tone={dish.status === "REVIEW_REQUIRED" ? "warning" : "ok"}>{labelStates[dish.status] ?? dish.status}</Status>
-                {!asOf && <button type="button" className="edit-dish" aria-label={`Modifier ${dish.dishName}`} onClick={() => selection.set({ modifier: dish.dishId, plat: null, allergene: null })}>Modifier</button>}</>}
+                {!asOf && session?.capabilities.sign && <button type="button" className="edit-dish" aria-label={`Modifier ${dish.dishName}`} onClick={() => selection.set({ modifier: dish.dishId, plat: null, allergene: null })}>Modifier</button>}</>}
             </th>
             {dish.cells.map((cell, col) => <td key={cell.category}>
               {audience === "salle" ? <CellStatus cell={cell} /> : <button type="button" className="matrix-cell"
@@ -111,10 +114,10 @@ export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
       {audience === "interne" && selectedDish && selectedCell && <div className="matrix-inspector">
         <Inspector title={`${selectedDish.dishName} · ${EU_ALLERGEN_LABELS_FR[selectedCell.category]}`}
           close={() => selection.set({ plat: null, allergene: null })}>
-          <CellEvidence key={`${selectedDish.dishRevisionId}:${selectedCell.category}`} cell={selectedCell} base={base} wid={wid} eid={eid} />
+          <CellEvidence key={`${selectedDish.dishRevisionId}:${selectedCell.category}`} cell={selectedCell} revisionId={selectedDish.dishRevisionId} base={base} wid={wid} eid={eid} />
         </Inspector>
       </div>}
-      {audience === "interne" && !asOf && (editingDish || edit === "nouveau") && <Inspector drawer title={editingDish ? `Modifier ${editingDish.dishName}` : "Ajouter un plat"}
+      {audience === "interne" && !asOf && (editingDish ? session?.capabilities.sign : edit === "nouveau" && session?.capabilities.manage) && <Inspector drawer title={editingDish ? `Modifier ${editingDish.dishName}` : "Ajouter un plat"}
         close={() => selection.set({ modifier: null })}>
         <DishEditor key={edit} dish={editingDish} base={base} eid={eid} saved={() => { selection.set({ modifier: null }); resource.refresh() }} />
       </Inspector>}
@@ -122,58 +125,45 @@ export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
   </>
 }
 
-type EvidenceResult = { detail: ScanDetail; evidence: Evidence[] }
+type EvidenceResult = {
+  dishRevision: { establishmentId: string }
+  items: {
+    revision: RevisionDetail
+    scanId: string
+    source: string
+    deliveryLine: DeliveryLine
+    evidence: (Evidence & { photo: { assetId: string; sha256?: string; region: PhotoRegion | null } | null })[]
+  }[]
+}
 
-function CellEvidence({ cell, base, eid, wid }: { cell: Cell; base: string; eid: string; wid: string }) {
-  const [result, setResult] = useState<{ matches: EvidenceResult[]; missing: number; error?: string }>()
-  useEffect(() => {
-    if (!cell.evidenceIds.length) return
-    const controller = new AbortController()
-    const { signal } = controller
-    async function resolve() {
-      const remaining = new Set(cell.evidenceIds)
-      const matches: EvidenceResult[] = []
-      const seen = new Set<string>()
-      let cursor: string | undefined
-      try {
-        do {
-          const list = await apiRequest<List<Scan>>(`${base}/scans${queryString({ establishmentId: eid, cursor, status: "COMPLETE" })}`, { signal })
-          for (let offset = 0; offset < list.items.length && remaining.size; offset += 6) {
-            const batch = await Promise.all(list.items.slice(offset, offset + 6).map(row => apiRequest<ScanDetail>(`${base}/scans/${row.id}`, { signal })))
-            for (const detail of batch) {
-              if (detail.scan.establishmentId !== eid) continue
-              const evidence = detail.evidence.filter(item => remaining.delete(item.id))
-              if (evidence.length) matches.push({ detail, evidence })
-            }
-          }
-          cursor = list.nextCursor ?? undefined
-          if (cursor && seen.has(cursor)) throw new Error("La pagination des sources s’est interrompue.")
-          if (cursor) seen.add(cursor)
-        } while (cursor && remaining.size)
-        if (!signal.aborted) setResult({ matches, missing: remaining.size })
-      } catch (error) {
-        if (!signal.aborted) setResult({ matches, missing: remaining.size, error: apiErrorMessage(error) })
-      }
-    }
-    void resolve()
-    return () => controller.abort()
-  }, [base, eid, cell])
+function CellEvidence({ cell, revisionId, base, eid, wid }: {
+  cell: Cell; revisionId: string; base: string; eid: string; wid: string
+}) {
+  const resource = useApiResource<EvidenceResult>(cell.evidenceIds.length ?
+    `${base}/dish-revisions/${revisionId}/evidence${queryString({ category: cell.category })}` : undefined)
+  const matches = resource.data?.dishRevision.establishmentId === eid ? resource.data.items : []
   return <div className="evidence-stack">
     <CellStatus cell={cell} />
     {!!cell.specificSubstances.length && <p>{cell.specificSubstances.join(", ")}</p>}
-    {!!cell.evidenceIds.length && !result && <p role="status">Recherche des citations de l’étiquette…</p>}
-    {result?.matches.map(({ detail, evidence }) => <section key={detail.scan.id} className="evidence-stack">
-      <LabelIdentity detail={detail} />
-      {(["INGREDIENT", "PRECAUTIONARY", "OTHER"] as const).map(section => {
-        const quotes = evidence.filter(item => item.section === section)
-        return quotes.length ? <div key={section}><h3>{sections[section]}</h3>
-          {quotes.map(item => <blockquote key={item.id}><mark>{item.originalQuote}</mark></blockquote>)}
-        </div> : null
-      })}
-      <LabelWording text={detail.currentRevision?.correctedSections ?? detail.scan.rawSections ?? {}} evidence={evidence} />
-      <Link href={`/allergenscan/w/${wid}/establishments/${eid}/labels/${detail.scan.id}`}>Ouvrir la fiche source</Link>
+    <ResourceState resource={resource} />
+    {matches.map(({ revision, scanId, deliveryLine, evidence, source }) => <section key={revision.id} className="evidence-stack">
+      <p>{deliveryLine.delivery.supplier.name} · {deliveryLine.supplierProduct.name} · Lot {deliveryLine.lotCode}</p>
+      <p>Révision {revision.number} · Livraison {deliveryLine.delivery.deliveryRef}
+        {revision.signer && ` · ${revision.signer.displayName}`}
+        {revision.signedAt && ` · ${formatDate(revision.signedAt, deliveryLine.delivery.establishment.timeZone, true)}`}
+        {source === "REPLAY" && " · Démonstration"}</p>
+      {evidence.map(item => <div key={item.id}>
+        <h3>{sections[item.section as keyof typeof sections]}</h3>
+        <blockquote><mark>{item.originalQuote}</mark></blockquote>
+        {item.photo && <details className="work-details"><summary>Photographie source</summary>
+          <PhotoInspector src={`${workspaceApi(wid)}/assets/${encodeURIComponent(item.photo.assetId)}/view`}
+            alt={`Étiquette du lot ${deliveryLine.lotCode}`}
+            selected={item.photo.region ? { id: item.id, ordinal: 0, rawText: item.originalQuote, box: item.photo.region } : undefined} />
+          {item.photo.sha256 && <p>SHA-256 <code>{item.photo.sha256}</code></p>}
+        </details>}
+      </div>)}
+      <LabelWording text={revision.correctedSections} evidence={evidence} />
+      <Link href={`/allergenscan/w/${wid}/establishments/${eid}/labels/${scanId}`}>Ouvrir la fiche source</Link>
     </section>)}
-    {result?.error && <p role="alert">{result.error}</p>}
-    {!!result?.missing && <p className="notice">Le texte de {result.missing} preuve{result.missing > 1 ? "s" : ""} n’est pas disponible dans les révisions consultables.</p>}
   </div>
 }

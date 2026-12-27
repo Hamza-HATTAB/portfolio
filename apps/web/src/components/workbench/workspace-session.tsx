@@ -1,0 +1,49 @@
+"use client"
+
+import { createContext, useContext, useEffect, type ReactNode } from "react"
+import { useApiResource } from "@/hooks/use-api-resource"
+import { apiRequest, jsonRequest, workspaceApi } from "@/lib/api"
+import { ActionError, useAction } from "./controls"
+
+export type Capability = "manage" | "operate" | "review" | "sign" | "replay"
+type Session = {
+  workspaceId: string
+  workspaceName: string
+  userId: string
+  role: string
+  demo: boolean
+  capabilities: Record<Capability, boolean>
+}
+
+const WorkspaceSession = createContext<{ session?: Session; loading: boolean; error?: string }>({ loading: true })
+export const useWorkspaceSession = () => useContext(WorkspaceSession).session
+
+export function WorkspaceSessionProvider({ wid, children }: { wid: string; children: ReactNode }) {
+  const resource = useApiResource<Session>(`${workspaceApi(wid)}/me`)
+  return <WorkspaceSession.Provider value={{ session: resource.data, loading: resource.loading, error: resource.error }}>
+    {children}
+  </WorkspaceSession.Provider>
+}
+
+export function WorkspaceSessionStatus({ wid }: { wid: string }) {
+  const { session, error } = useContext(WorkspaceSession)
+  const reconnect = useAction()
+  const demoOperator = session?.demo ? session.role === "OPERATOR" : undefined
+  useEffect(() => {
+    if (demoOperator !== undefined) sessionStorage.setItem("portfolio-demo-operator", String(demoOperator))
+  }, [demoOperator])
+  return <>
+    <div className="toolbar" aria-label="Session">
+      <span>{session?.workspaceName ?? wid}</span>
+      {session && <span>{session.role} · {session.demo ? "Démonstration" : "Session authentifiée"}</span>}
+      {wid === "legacy-demo" && (error || session?.demo) && <button type="button" disabled={reconnect.pending}
+        onClick={() => void reconnect.run(async () => {
+          const operator = demoOperator ?? sessionStorage.getItem("portfolio-demo-operator") === "true"
+          const endpoint = operator ? "/v1/auth/dev-session/operator" : "/v1/auth/dev-session"
+          await apiRequest(endpoint, jsonRequest("POST"))
+          window.location.reload()
+        })}>Reconnecter la démonstration</button>}
+      <ActionError error={reconnect.error} />
+    </div>
+  </>
+}

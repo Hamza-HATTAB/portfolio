@@ -28,7 +28,6 @@ const revision = {
   id: "revision-1", version: 2, number: 1, status: "SIGNED", signedAt: time, correctedSections: rawSections,
   dateWording: "DDM 11/2026", dateKind: "DDM", dateValue: "2026-11", dateDecision: "ACCEPTED", datePrecision: "MONTH", createdAt: time,
 } satisfies Revision
-const scanDetail = { scan, currentRevision: revision, evidence } satisfies ScanDetail
 const dish = {
   dishId: "brioche-beurre", dishName: "Brioche au beurre", dishCategory: "Dessert", dishRevisionId: "recette-2",
   dishRevisionNumber: 2, status: "PUBLISHED", recipeCompleteness: "COMPLETE", publishedAt: time,
@@ -48,7 +47,7 @@ const establishmentRoute = `/allergenscan/w/${workspaceId}/establishments/${esta
 const photo = resolve(__dirname, "../public/fixtures/brioche-label.svg")
 
 test("moves across all 14 allergens, traces the French wording, and exports a historical recipe", async ({ page }) => {
-  const scanStatuses = new Set<string | null>()
+  const evidenceCategories = new Set<string | null>()
   const { unhandled } = await mockApi(page, {
     [`GET ${matrix}`]: (route, url) => {
       const asOf = url.searchParams.get("asOf")
@@ -58,17 +57,24 @@ test("moves across all 14 allergens, traces the French wording, and exports a hi
       }
       return route.fulfill({ json: value })
     },
-    [`GET ${allergen}/scans`]: (route, url) => {
-      expect(url.searchParams.get("establishmentId")).toBe(establishment.id)
-      scanStatuses.add(url.searchParams.get("status"))
-      return route.fulfill({ json: { items: [scan], nextCursor: null } })
+    [`GET ${allergen}/scans`]: json({ items: [scan], nextCursor: null }),
+    [`GET ${allergen}/dish-revisions/${dish.dishRevisionId}/evidence`]: (route, url) => {
+      const category = url.searchParams.get("category")
+      evidenceCategories.add(category)
+      return route.fulfill({ json: { dishRevision: { establishmentId: establishment.id }, items: [{
+        revision, scanId: scan.id, source: "LIVE", deliveryLine,
+        evidence: evidence.filter(item => item.category === category),
+      }] } })
     },
-    [`GET ${allergen}/scans/${scan.id}`]: json(scanDetail),
     [`GET ${matrix}/export.csv`]: (route, url) => {
       expect(url.searchParams.get("asOf")).toBe(past)
       return route.fulfill({
         contentType: "text/csv",
-        body: `Plat,Révision,Relevé,${EU_ALLERGEN_CATEGORIES.map(key => EU_ALLERGEN_LABELS_FR[key]).join(",")}\nBrioche au beurre,1,${past},${dish.cells.map(cell => cell.contains ? "Contient" : cell.mayContain ? "Traces possibles" : cell.blankLabel).join(",")}\n`,
+        body: [
+          ["Establishment", "Dish", "Category", "DishRevision", "PublishedAt", "SnapshotAsOf", "RecipeCompleteness", "ReviewStatus", ...EU_ALLERGEN_CATEGORIES],
+          [establishment.code, dish.dishName, dish.dishCategory, "1", past, past, "COMPLETE", "PUBLISHED",
+            ...dish.cells.map(cell => cell.contains ? "CONTIENT" : cell.mayContain ? "TRACES" : cell.blankLabel)],
+        ].map(row => row.map(value => `"${value ?? ""}"`).join(",")).join("\r\n") + "\r\n",
       })
     },
   })
@@ -94,7 +100,7 @@ test("moves across all 14 allergens, traces the French wording, and exports a hi
   await page.keyboard.press("Enter")
 
   const milkPanel = inspector(page, "Brioche au beurre · Lait")
-  await expect(milkPanel.getByText("BR-042", { exact: true })).toBeVisible()
+  await expect(milkPanel.getByText(/Lot BR-042/)).toBeVisible()
   await expect(milkPanel.getByRole("heading", { name: "Ingrédients" }).first()).toBeVisible()
   await expect(milkPanel.locator("mark").first()).toHaveText("lait")
   await page.keyboard.press("Escape")
@@ -103,7 +109,7 @@ test("moves across all 14 allergens, traces the French wording, and exports a hi
   const soyPanel = inspector(page, "Brioche au beurre · Soja")
   await expect(soyPanel.getByRole("heading", { name: "Mention de précaution" }).first()).toBeVisible()
   await expect(soyPanel.locator("mark").first()).toHaveText("soja")
-  expect([...scanStatuses]).toEqual(["COMPLETE"])
+  expect([...evidenceCategories].sort()).toEqual(["MILK", "SOYBEANS"])
   await page.keyboard.press("Escape")
   await expect(soyPanel).toBeHidden()
   await expectNoPageOverflow(page)
@@ -131,8 +137,8 @@ test("moves across all 14 allergens, traces the French wording, and exports a hi
   ])
   expect(download.suggestedFilename()).toBe("matrice-allergenes.csv")
   const csv = await readFile(await download.path(), "utf8")
-  expect(csv).toContain(`Brioche au beurre,1,${past}`)
-  expect(csv.split("\n")[0].split(",").slice(3)).toEqual(EU_ALLERGEN_CATEGORIES.map(key => EU_ALLERGEN_LABELS_FR[key]))
+  expect(csv).toContain(`"Brioche au beurre","Dessert","1","${past}","${past}"`)
+  expect(csv.split("\r\n")[0].split(",").slice(8)).toEqual(EU_ALLERGEN_CATEGORIES.map(key => `"${key}"`))
   expect(unhandled).toEqual([])
 })
 
@@ -159,7 +165,10 @@ test("distinguishes two lots and signs a traceable label revision with its versi
     [`GET ${allergen}/label-revisions/${superseding.id}/affected-dishes`]: json({
       labelRevision: { ...superseding, scanId: scan.id }, affectedDishRevisions: affected.affectedDishRevisions,
     }),
-    [`GET ${allergen}/label-revisions/${revision.id}/affected-dishes`]: json(affected),
+    [`GET ${allergen}/scans/${scan.id}/revisions`]: route => route.fulfill({ json: [
+      { ...superseding, evidence, ...(signed && { status: "SIGNED", version: 3, signedAt: time }) },
+      { ...revision, evidence },
+    ] }),
     [`GET ${api}/assets/${scan.assetId}/view`]: route => route.fulfill({ path: photo, contentType: "image/svg+xml" }),
     [`POST ${allergen}/label-revisions/${superseding.id}/sign`]: async route => {
       expect(route.request().headers()["if-match"]).toBe('"2"')
@@ -191,9 +200,9 @@ test("distinguishes two lots and signs a traceable label revision with its versi
   await page.getByLabel("Décision · soja").selectOption("CONFIRMED")
   await page.getByLabel("Décision sur la date").selectOption("ACCEPTED")
   await page.getByRole("button", { name: "Signer la révision" }).press("Enter")
-  await expect(page.getByText("Révision signée", { exact: true }).first()).toBeVisible()
+  await expect(page.getByText(/Révision 2 · Révision signée/)).toBeVisible()
   await expect(page.getByRole("button", { name: "Signer la révision" })).toHaveCount(0)
-  await expect(page.getByText(/Révision précédente/)).toBeVisible()
+  await expect(page.getByText(/Révision 1 · Révision signée/)).toBeVisible()
   await expect(page.getByRole("link", { name: "Brioche au beurre" })).toHaveAttribute("href", `${establishmentRoute}/menu`)
   await expect(page.getByText(/recette r2 · Révision à revoir/)).toBeVisible()
   expect(signed).toBe(true)

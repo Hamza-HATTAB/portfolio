@@ -11,6 +11,8 @@ import { z } from 'zod';
 import sharp from 'sharp';
 import { BlobEvidence } from './blob-evidence';
 import type { Principal } from '../auth/decorators';
+import { requireLocalReplay } from '../demo/fixture-registry';
+import type { EvidenceAsset } from '../generated/prisma/client';
 import { prisma } from '../lib/prisma';
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -103,6 +105,38 @@ export class AssetsService {
     };
   }
 
+  async installDemoPng(id: string, product: 'rayon' | 'allergen', content: Buffer, context: AssetContext) {
+    requireLocalReplay(context.workspaceId);
+    const input = createAssetSchema.parse({ product,
+      mime: 'image/png', byteLength: content.length });
+    const { workspaceId, principal, requestId } = context;
+    const existing = await prisma.evidenceAsset.findUnique({ where: { id, workspaceId } });
+    if (existing?.status === 'READY') {
+      if (existing.product !== input.product || existing.sha256 !== createHash('sha256').update(content).digest('hex')) {
+        throw new ConflictException('Stored demonstration asset does not match its manifest');
+      }
+      const path = this.blob ? await this.blob.open(existing.objectKey) : await this.openLocal(existing.objectKey);
+      if (path) {
+        path.destroy();
+        return existing;
+      }
+      const mime = detectMime(content);
+      if (mime !== existing.mime || !mime) throw new ConflictException('Stored demo evidence MIME does not match');
+      await this.decodeDimensions(content);
+      if (this.blob) await this.blob.write(existing.objectKey, content, mime);
+      else await this.storeLocal(existing.objectKey, content);
+      return existing;
+    }
+    const expiresAt = new Date(Date.now() + UPLOAD_TTL_MS);
+    const asset = await prisma.evidenceAsset.upsert({
+      where: { id, workspaceId },
+      create: { ...input, id, workspaceId, objectKey: id, expiresAt, createdById: principal.id },
+      update: { expiresAt },
+    });
+    await this.storeVerified(asset, content, { workspaceId, principal, requestId });
+    return prisma.evidenceAsset.findUniqueOrThrow({ where: { id, workspaceId } });
+  }
+
   async upload(id: string, request: Request, { workspaceId, principal, requestId }: AssetContext) {
     const asset = await prisma.evidenceAsset.findUnique({ where: { id, workspaceId } });
     if (!asset) throw new NotFoundException('Evidence asset was not found');
@@ -120,6 +154,11 @@ export class AssetsService {
     }
 
     const content = await readContent(request, asset.byteLength);
+    return this.storeVerified(asset, content, { workspaceId, principal, requestId });
+  }
+
+  private async storeVerified(asset: EvidenceAsset, content: Buffer, { workspaceId, principal, requestId }: AssetContext) {
+    const { id } = asset;
     const verifiedMime = detectMime(content);
     if (!verifiedMime || verifiedMime !== asset.mime) {
       throw new UnprocessableEntityException('Image bytes do not match the declared MIME type');

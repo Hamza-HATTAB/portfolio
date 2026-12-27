@@ -12,7 +12,7 @@ export async function createApiApp() {
   app.enableCors({
     origin: corsOrigins(),
     credentials: true,
-    exposedHeaders: ['X-Request-Id', 'Retry-After', 'ETag', 'Content-Disposition', 'X-Evidence-Sha256'],
+    exposedHeaders: ['X-Request-Id', 'Retry-After', 'ETag', 'Content-Disposition', 'X-Evidence-Sha256', 'X-Evidence-Sources'],
   });
   return app;
 }

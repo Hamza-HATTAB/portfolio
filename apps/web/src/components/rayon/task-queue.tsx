@@ -4,9 +4,10 @@ import Link from "next/link"
 import { useApiResource } from "@/hooks/use-api-resource"
 import { apiRequest, downloadApiFile, downloadFile, formatCents, formatDate, jsonRequest, workspaceApi } from "@/lib/api"
 import { ActionError, Inspector, ResourceState, Status, Title, useAction, useSelection } from "../workbench/controls"
+import { useWorkspaceSession } from "../workbench/workspace-session"
 import { actions, outcomes, type Store, type Task } from "./types"
 
-const columns = ["storeCode", "bayCode", "auditId", "taskId", "ean13", "kind", "status", "assignee", "expectedCents", "observedCents", "createdAt", "resolvedAt"] as const
+const columns = ["storeCode", "bayCode", "auditId", "taskId", "ean13", "kind", "status", "assignee", "expectedCents", "observedCents", "createdAt", "resolvedAt", "source"] as const
 type ExportRow = Record<typeof columns[number], string | number | null>
 
 function spreadsheetCell(value: string | number | null) {
@@ -73,22 +74,45 @@ export function TaskQueue({ wid, storeId }: { wid: string; storeId?: string }) {
 }
 
 function TaskEditor({ task, path, saved }: { task: Task; path: string; saved: () => void }) {
-  const selection = useSelection()
+  const session = useWorkspaceSession()
   const action = useAction()
-  const status = selection.get("action") ?? task.status
-  if (task.status === "DONE" || task.status === "DISMISSED") return null
+  const manage = session?.capabilities.manage
+  const members = useApiResource<{ id: string; displayName: string }[]>(manage && task.status === "OPEN" ? `${path}/assignees` : undefined)
+  if (!session?.capabilities.operate || task.status === "DONE" || task.status === "DISMISSED") return null
+
+  function claim(assigneeId: string) {
+    return apiRequest(`${path}/${task.id}`, jsonRequest("PATCH", { status: "ASSIGNED", assigneeId })).then(saved)
+  }
+
+  if (task.status === "OPEN") return <div className="work-form">
+    <button type="button" className="primary" disabled={action.pending} onClick={() => void action.run(() => claim(session.userId))}>Me l’attribuer</button>
+    {manage && <form className="work-form" onSubmit={action.submit(form => claim(String(form.get("assignee"))))}>
+      <label>Membre éligible <select name="assignee" required defaultValue="">
+        <option value="">Sélectionner un membre</option>
+        {members.data?.map(member => <option key={member.id} value={member.id}>{member.displayName}</option>)}
+      </select></label>
+      <button disabled={action.pending}>Attribuer</button>
+      <ResourceState resource={members} />
+    </form>}
+    <ActionError error={action.error} />
+  </div>
+
+  if (!manage && task.assigneeId !== session.userId) return null
   return <form className="work-form" onSubmit={action.submit(async form => {
-    const extra = status === "ASSIGNED" ? { assigneeId: String(form.get("assigneeId")) }
-      : status === "DONE" || status === "DISMISSED" ? { resolution: String(form.get("resolution")) } : {}
-    await apiRequest(`${path}/${task.id}`, jsonRequest("PATCH", { status, ...extra }))
-    selection.set({ action: null })
+    const status = String(form.get("status"))
+    const resolution = String(form.get("resolution"))
+    await apiRequest(`${path}/${task.id}`, jsonRequest("PATCH", { status, resolution }))
     saved()
   })}>
-    <label>Nouvel état <select value={status} onChange={event => selection.set({ action: event.target.value })}>
-      {["OPEN", "ASSIGNED", "DONE", "DISMISSED"].map(value => <option key={value} value={value}>{outcomes[value]}</option>)}
+    <label>Nouvel état <select name="status" defaultValue="DONE">
+      <option value="DONE">Terminée</option><option value="DISMISSED">Écartée</option>
     </select></label>
-    {status === "ASSIGNED" && <label>Identifiant du membre <input name="assigneeId" defaultValue={task.assigneeId} required /></label>}
-    {(status === "DONE" || status === "DISMISSED") && <label>Résolution <textarea name="resolution" required maxLength={1000} /></label>}
-    <button className="primary" disabled={action.pending}>Mettre à jour la tâche</button><ActionError error={action.error} />
+    <label>Résolution <textarea name="resolution" required maxLength={1000} /></label>
+    <button className="primary" disabled={action.pending}>Mettre à jour la tâche</button>
+    <ActionError error={action.error} />
+    <button type="button" disabled={action.pending} onClick={() => void action.run(async () => {
+      await apiRequest(`${path}/${task.id}`, jsonRequest("PATCH", { status: "OPEN" }))
+      saved()
+    })}>Libérer la tâche</button>
   </form>
 }

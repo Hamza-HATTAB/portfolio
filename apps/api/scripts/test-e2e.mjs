@@ -17,7 +17,7 @@ const env = {
   RUN_EMBEDDED_WORKER: 'false',
   EVIDENCE_BLOB_CONTAINER_URL: '',
 };
-for (const [index, suite] of ['X1', 'X4', 'GEO', 'RAYON', 'ALLERGEN'].entries()) {
+for (const [index, suite] of ['X1', 'X4', 'GEO', 'RAYON', 'ALLERGEN', 'DEMO_SEED', 'DEMO_REPLAY', 'DEMO_PROVENANCE'].entries()) {
   redis.pathname = `/${index + 1}`;
   env[`${suite}_TEST_DATABASE_URL`] = database.href;
   env[`${suite}_TEST_REDIS_URL`] = redis.href;
