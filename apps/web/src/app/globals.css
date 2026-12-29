@@ -25,8 +25,17 @@
     border: 1px solid var(--control-line);
     border-radius: var(--control-radius);
     background: var(--input);
-    padding: 0.5rem 0.75rem;
+    padding: 0.45rem 0.85rem;
     min-block-size: var(--control-height);
+    transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+  }
+  select {
+    appearance: none;
+    padding-inline-end: 2.2rem;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 1rem) 50%, calc(100% - 0.68rem) 50%;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
   }
   button, .button { cursor: pointer; overflow-wrap: anywhere; }
   button:disabled { cursor: default; opacity: 0.6; }
@@ -35,11 +44,18 @@
     align-items: center;
     justify-content: center;
     gap: var(--step-2);
-    padding-inline: 14px;
+    padding-inline: 16px;
     text-decoration: none;
+    font-weight: 500;
   }
   a.button { color: var(--ink); }
-  .primary, a.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .primary, a.primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+    font-weight: 600;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 1px 3px rgb(0 0 0 / 0.25);
+  }
   :where(button:enabled, .button):hover { border-color: var(--accent); }
   :where(button:enabled:not(.primary, .photo-region, .project-photo-button, .matrix-cell, .record-row), .button:not(.primary)):hover {
     background: var(--raised);
@@ -82,25 +98,33 @@
 
 @layer shared {
   .site-header {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 20;
     display: flex;
     justify-content: space-between;
     align-items: center;
     flex-wrap: wrap;
     gap: 0.5rem 1.5rem;
     border-block-end: 1px solid var(--line);
+    background: color-mix(in srgb, var(--canvas) 82%, transparent);
+    backdrop-filter: blur(14px);
     min-block-size: 4rem;
     padding-block: var(--step-2);
     padding-inline: max(var(--gutter), calc((100% - var(--frame)) / 2 + var(--gutter)));
   }
-  .site-header nav, .product-rail > div { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
-  .site-header a, .product-rail a { color: var(--ink); text-decoration: none; }
+  .site-header nav, .product-rail > div { display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
+  .site-header a, .product-rail a { color: var(--muted); text-decoration: none; transition: color 150ms ease, background-color 150ms ease; }
+  .site-header a:hover, .product-rail a:hover { color: var(--ink); }
+  .site-header nav a { padding-inline: 0.75rem; border-radius: 999px; }
+  .site-header nav a:hover { background: var(--raised); }
   .site-header nav, .product-rail { font-size: 0.875rem; }
   .site-header a, .product-brand, .product-rail .switch-space {
     display: inline-flex;
     align-items: center;
     min-block-size: var(--control-height);
   }
-  .site-home, .product-brand { font-size: 1rem; }
+  .site-home, .product-brand { font-size: 1rem; color: var(--ink); }
   .site-header [aria-current="page"], .product-rail [aria-current="page"] {
     color: var(--accent);
     text-decoration: underline;
@@ -172,11 +196,20 @@
   .check { display: flex; gap: 0.5rem; align-items: start; }
   .check input { margin-block-start: 0.35em; }
   .ruled-section, .receiving-ledger, .decision-panel, .geo-admission {
-    border-block-start: 1px solid var(--line);
-    padding-block-start: 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--evidence-radius);
+    padding: 1.25rem;
+    background: var(--surface);
+    box-shadow: var(--edge-highlight);
   }
-  .ruled-section, .decision-panel { display: grid; gap: 0.75rem; align-content: start; }
-  .work-details { border-block-start: 1px solid var(--line); padding: 0.75rem 0.25rem; }
+  .ruled-section, .decision-panel { display: grid; gap: 0.85rem; align-content: start; }
+  .work-details {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 0.85rem 1.15rem;
+    background: var(--surface);
+    box-shadow: var(--edge-highlight);
+  }
   .work-details > summary { font-weight: 600; }
   .work-details[open] > summary { margin-block-end: 0.75rem; }
 

@@ -12,6 +12,7 @@ const entries = [
 export function ProjectIndex() {
   return <section className="project-index" aria-labelledby="project-heading">
     <h2 id="project-heading">Projets</h2>
+    <div className="project-grid">
     {entries.map(entry => <article className="project-row" key={entry.id} data-product={entry.id}>
       <div className="project-copy">
         <h3>{entry.name}</h3><p>{entry.detail}</p>
@@ -32,5 +33,6 @@ export function ProjectIndex() {
         <figcaption><span>{entry.caption}</span><SourceBadge source="REPLAY" /></figcaption>
       </figure>
     </article>)}
+    </div>
   </section>
 }
