@@ -127,7 +127,7 @@ function TechnicalDetails({ asset, sha }: { asset: string; sha?: string }) {
 function Correction({ path, detail, saved }: { path: string; detail: ScanDetail; saved: () => void }) {
   const action = useAction()
   const source = detail.currentRevision?.correctedSections ?? detail.scan.rawSections ?? {}
-  return <details className="work-details" key={detail.currentRevision?.id}><summary>Corriger la transcription</summary>
+  return <details className="work-details label-correction" key={detail.currentRevision?.id}><summary>Corriger la transcription</summary>
     <form className="work-form" onSubmit={action.submit(async form => {
       await apiRequest(`${path}/revisions`, jsonRequest("POST", {
         correctedSections: Object.fromEntries(Object.keys(sectionFields).map(key => [key, String(form.get(key)) || null])),

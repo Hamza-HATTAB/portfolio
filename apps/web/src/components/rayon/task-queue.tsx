@@ -46,15 +46,17 @@ export function TaskQueue({ wid, storeId }: { wid: string; storeId?: string }) {
       { label: "Attribuées", value: tasks.filter(task => task.status === "ASSIGNED").length },
       { label: "Résolues", value: tasks.filter(task => task.status === "DONE").length },
     ]} />}
-    <div className="toolbar">
+    <div className="toolbar task-filters">
       {!storeId && <label>Magasin <select value={selectedStore ?? ""} onChange={event => selection.set({ magasin: event.target.value, tache: null })}>
         <option value="">Tous les magasins</option>{stores.data?.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}
       </select></label>}
       <label>État <select value={state ?? ""} onChange={event => selection.set({ etat: event.target.value, tache: null })}>
         <option value="">Tous les états</option>{["OPEN", "ASSIGNED", "DONE", "DISMISSED"].map(value => <option key={value} value={value}>{outcomes[value]}</option>)}
       </select></label>
-      <button type="button" disabled={exportAction.pending || !tasks} onClick={() => void exportTasks("csv")}>Exporter CSV</button>
-      <button type="button" disabled={exportAction.pending || !tasks} onClick={() => void exportTasks("json")}>Exporter JSON</button>
+      <div className="toolbar task-exports">
+        <button type="button" disabled={exportAction.pending || !tasks} onClick={() => void exportTasks("csv")}>Exporter CSV</button>
+        <button type="button" disabled={exportAction.pending || !tasks} onClick={() => void exportTasks("json")}>Exporter JSON</button>
+      </div>
     </div>
     <ActionError error={exportAction.error} /><ResourceState resource={resource} />
     <div className={`split-work ${selected ? "has-inspector" : ""}`}>

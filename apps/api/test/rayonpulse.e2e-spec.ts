@@ -333,7 +333,7 @@ test('RayonPulse workspace capture, reviews, and accountable tasks', { timeout: 
   for (let attempt = 0; attempt < 25 && !await prisma.operationEvent.count({ where: notification }); attempt++) {
     await wait(200);
   }
-  assert.deepEqual(eventTypes(await api(partial.eventsUrl, 200, { cursor: '3' })), ['reviewed']);
+  assert.deepEqual(eventTypes(await api(partial.eventsUrl, 200, { cursor: '4' })), ['reviewed']);
 
   const fullReview = `${full.statusUrl}/reviews`;
   const missing = fullAudit.findings.find((item: { issue: string }) => item.issue === 'NOT_OBSERVED');

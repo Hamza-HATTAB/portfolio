@@ -10,7 +10,7 @@ export function RevisionTimeline({ revision, scanPath, base, timeZone, menu }: {
   const path = `${base}/label-revisions`
   const affected = useApiResource<Affected>(`${path}/${revision.id}/affected-dishes`)
   const timeline = useApiResource<RevisionDetail[]>(`${scanPath}/revisions?version=${encodeURIComponent(revision.id)}-${revision.version}`)
-  return <section className="ruled-section">
+  return <section className="ruled-section revision-history">
     <h2>Révisions et plats affectés</h2>
     <ResourceState resource={timeline} />
     <ol className="revision-timeline">

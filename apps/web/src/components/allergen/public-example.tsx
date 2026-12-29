@@ -15,8 +15,8 @@ export function AllergenPublicExample() {
     <header><h2 id="allergen-example">Brioche au beurre</h2><p>Étiquette de démonstration · sélectionnez une cellule pour retrouver la mention.</p></header>
     <div className="table-scroll"><table><thead><tr><th scope="col">Plat</th><th scope="col">Lait</th><th scope="col">Amandes</th></tr></thead>
       <tbody><tr><th scope="row">Brioche au beurre</th>
-        <td><button type="button" aria-pressed={active === "lait"} aria-label="Lait · Contient" onClick={() => setActive("lait")}><span className="matrix-state"><Check size={15} aria-hidden />Contient</span></button></td>
-        <td><button type="button" aria-pressed={active === "amandes"} aria-label="Amandes · Traces possibles" onClick={() => setActive("amandes")}><span className="matrix-state"><Eye size={15} aria-hidden />Traces possibles</span></button></td>
+        <td><button type="button" aria-pressed={active === "lait"} aria-label="Lait · Contient" onClick={() => setActive("lait")}><span className="matrix-state" data-state="contains"><Check size={15} aria-hidden />Contient</span></button></td>
+        <td><button type="button" aria-pressed={active === "amandes"} aria-label="Amandes · Traces possibles" onClick={() => setActive("amandes")}><span className="matrix-state" data-state="precaution"><Eye size={15} aria-hidden />Traces possibles</span></button></td>
       </tr></tbody>
     </table></div>
     <details className="work-details">

@@ -1,47 +1,86 @@
 html:has(.rayonpulse) {
-  color-scheme: light;
   --canvas: #f4f6f2;
-  --surface: #fff;
-  --input: #fff;
+  --surface: #ffffff;
+  --raised: #eaf1ed;
+  --input: #ffffff;
   --ink: #0d253d;
-  --muted: #526257;
+  --muted: #4a6158;
   --line: #d5dfdc;
-  --control-line: #708579;
-  --accent: #19583b;
-  --accent-ink: #fff;
+  --control-line: #6b8076;
+  --accent: #18573c;
+  --accent-ink: #ffffff;
   --focus: #176245;
   --ok: #196143;
   --warning: #824500;
   --mark: #efd894;
   --mark-ink: #332206;
-  --body: "Barlow", "Instrument Sans", system-ui, sans-serif;
+  color-scheme: light;
+  --body: "Instrument Sans", system-ui, sans-serif;
   --heading: var(--body);
   --data: var(--body);
 }
 
-.rayonpulse .shelf-work { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
-.rayonpulse :is(.photo-work, .shelf-review) {
-  padding: var(--step-4);
+.rayonpulse .public-heading .eyebrow { color: var(--accent); }
+.rayonpulse .public-heading h1, .rayonpulse .work-title h1 { font-weight: 700; }
+
+.rayonpulse :is(.shelf-work, .shelf-example) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--step-5);
+  padding: 20px;
   border: 1px solid var(--line);
   border-radius: var(--evidence-radius);
   background: var(--surface);
-  min-inline-size: 0;
+  box-shadow: 0 1px 3px rgb(0 55 112 / 8%);
 }
-.photo-viewport { inline-size: 100%; max-inline-size: 100%; overflow: auto; }
-.photo-viewport[data-zoom="true"] { max-block-size: min(65vh, 38rem); }
-.photo-viewport[data-zoom="true"] .shelf-photo { inline-size: 175%; max-inline-size: none; }
-.photo-viewport[data-zoom="true"] img { width: 100%; max-block-size: none; }
-.shelf-photo[data-spotlight="true"] .photo-region[aria-pressed="true"], .photo-region.static-region {
-  box-shadow: 0 0 0 100vmax #161b1960;
-  border-color: #e7ffb9;
-  z-index: 1;
+.rayonpulse :is(.photo-work, .shelf-review, .shelf-example > *) { min-inline-size: 0; }
+.rayonpulse .shelf-example figure { display: grid; gap: var(--step-2); justify-items: start; }
+.rayonpulse .shelf-review, .rayonpulse .shelf-example-copy {
+  align-self: stretch;
+  padding-block-start: var(--step-5);
+  border-block-start: 1px solid var(--line);
+  align-content: start;
 }
-.shelf-photo { overflow: hidden; border-radius: var(--control-radius); }
-.photo-region.static-region { pointer-events: none; }
-.photo-region:focus-visible { z-index: 2; }
-.price-delta dd { color: #a70013; }
+@container work-main (width >= 58rem) {
+  .rayonpulse .shelf-work { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
+  .rayonpulse .shelf-review {
+    padding-block-start: 0;
+    padding-inline-start: var(--step-5);
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--line);
+  }
+}
+.rayonpulse .product-public { container: rayon-public / inline-size; }
+@container rayon-public (width >= 58rem) {
+  .rayonpulse .shelf-example { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
+  .rayonpulse .shelf-example-copy {
+    padding-block-start: 0;
+    padding-inline-start: var(--step-5);
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--line);
+  }
+}
+
+.rayonpulse .price-pair { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.rayonpulse .price-pair > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: baseline;
+  gap: var(--step-3);
+  padding: var(--step-2) 0;
+  border: 0;
+}
+.rayonpulse .price-pair dd { font: 700 1.5rem/1.25 var(--body); text-align: end; letter-spacing: -0.02em; }
+.rayonpulse .price-pair .price-delta { border-block-start: 1px solid var(--line); }
+.rayonpulse .price-delta dd { font-size: 1.75rem; }
+.price-delta[data-direction="higher"] dd { color: #982c22; }
+.price-delta[data-direction="lower"] dd { color: #824500; }
+
 .rayonpulse .shelf-tags { align-items: stretch; }
-.rayonpulse .shelf-tags button { display: grid; gap: var(--step-1); justify-items: start; text-align: start; }
-@media (max-width: 47.9375rem) {
-  .rayonpulse .shelf-work { grid-template-columns: minmax(0, 1fr); }
+.rayonpulse .shelf-tags button { gap: var(--step-2); text-align: start; }
+.rayonpulse th, .rayonpulse td { padding: var(--step-3) var(--step-4); }
+.rayonpulse table small { display: block; }
+.rayonpulse .table-scroll { background: var(--surface); }
+.rayonpulse .task-exports { margin-inline-start: auto; }
+@media (width <= 767px) {
+  .rayonpulse .task-exports { margin-inline-start: 0; }
 }

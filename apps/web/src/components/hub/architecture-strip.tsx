@@ -40,10 +40,10 @@ export function ArchitectureStrip() {
     </header>
     <KpiStrip label="État des services" metrics={[
       { label: "API / PostgreSQL", value: data ? "Vérifiés" : "—" },
-      { label: "Redis / Worker", value: data ? <span title={data.workerHeartbeat ?? "Aucun signal"}>{worker}</span> : "—" },
-      { label: "OutboxEvent · en attente", value: data?.pendingOutbox ?? "—" },
-      { label: "AuditEvent · journalisés", value: data?.auditEvents ?? "—" },
-      { label: "SpendBucket · réglés", value: spend ? `${spend.settledMicroEur} µ€` : "—" },
+      { label: "Worker", value: data ? <span title={data.workerHeartbeat ?? "Aucun signal"}>{worker}</span> : "—" },
+      { label: "En attente", value: data?.pendingOutbox ?? "—" },
+      { label: "Journalisés", value: data?.auditEvents ?? "—" },
+      { label: "Réglé", value: spend ? `${spend.settledMicroEur} µ€` : "—" },
     ]} />
     <div className="architecture-meta">
       {data?.checkedAt && <time dateTime={data.checkedAt}>Vérifié le {formatDate(data.checkedAt, "Europe/Paris", true)}</time>}

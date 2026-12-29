@@ -1,6 +1,5 @@
 "use client"
 
-import { Camera, Upload } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { apiRequest, jsonRequest, workspaceApi } from "@/lib/api"
@@ -22,8 +21,8 @@ export function EvidencePicker({ file, choose }: { file?: File; choose: (file?: 
     <div className="toolbar capture-tools">
       <input ref={camera} type="file" accept={imageAccept} capture="environment" aria-label="Prendre une photo" hidden onChange={event => { if (event.target.files?.[0]) choose(event.target.files[0]); event.target.value = "" }} />
       <input ref={gallery} type="file" accept={imageAccept} aria-label="Téléverser une photo" hidden onChange={event => { if (event.target.files?.[0]) choose(event.target.files[0]); event.target.value = "" }} />
-      <button type="button" onClick={() => camera.current?.click()}><Camera size={18} aria-hidden /> Prendre une photo</button>
-      <button type="button" onClick={() => gallery.current?.click()}><Upload size={18} aria-hidden /> Choisir un fichier</button>
+      <button type="button" onClick={() => camera.current?.click()}>Prendre une photo</button>
+      <button type="button" onClick={() => gallery.current?.click()}>Choisir un fichier</button>
       {file && <button type="button" onClick={() => choose(undefined)}>Retirer la photo</button>}
     </div>
     {file && <figure className="local-preview">

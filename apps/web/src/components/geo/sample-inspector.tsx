@@ -1,6 +1,5 @@
 "use client"
 
-import { ExternalLink } from "lucide-react"
 import { formatDate, safeHttpUrl } from "@/lib/api"
 import { MarkedText, Status } from "../workbench/controls"
 import { sampleLabels, type Citation, type Sample } from "./types"
@@ -14,7 +13,7 @@ export function SampleInspector({ sample, brandId, citationId, selectCitation, o
     item.answerStart != null && item.answerEnd != null && match?.answerStart != null && match.answerEnd != null
     && item.answerStart < match.answerEnd && item.answerEnd > match.answerStart)
   const patch = selected && openPatch?.(selected.url)
-  return <div className="evidence-stack">
+  return <div className="evidence-stack sample-evidence">
     <Status tone={sample.status === "OK" ? "ok" : "warning"}>{sampleLabels[sample.status] ?? sample.status}</Status>
     <h3>{sample.promptText ?? sample.promptFr}</h3>
     <p className="sampled">{sample.model} · {formatDate(sample.sampledAt, "Europe/Paris", true)}</p>
@@ -28,11 +27,11 @@ export function SampleInspector({ sample, brandId, citationId, selectCitation, o
     {citations.length ? <ul className="citation-list">{citations.map((citation, index) => {
       const link = safeHttpUrl(citation.url)
       const redirect = link && new URL(link).hostname.endsWith("vertexaisearch.cloud.google.com")
-      return <li key={citation.id}>
+      return <li key={citation.id} data-selected={selected?.id === citation.id}>
         <button type="button" aria-pressed={selected?.id === citation.id} onClick={() => selectCitation(citation.id)}>
           Passage {index + 1}{citation.answerStart == null ? " · sans repère" : ""}
         </button>
-        {link ? <a href={link} target="_blank" rel="noreferrer">{citation.title || (redirect ? "Redirection du fournisseur" : new URL(link).hostname)} <ExternalLink size={14} aria-hidden /></a> : <span>{citation.title || citation.url}</span>}
+        {link ? <a href={link} target="_blank" rel="noreferrer">{citation.title || (redirect ? "Redirection du fournisseur" : new URL(link).hostname)}</a> : <span>{citation.title || citation.url}</span>}
       </li>
     })}</ul> : <p>Aucune citation enregistrée.</p>}
     {patch && <button type="button" className="primary" onClick={patch}>Comparer le correctif à la source</button>}

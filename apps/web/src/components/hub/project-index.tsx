@@ -1,13 +1,12 @@
 import Link from "next/link"
-import { ArrowUpRight } from "lucide-react"
 import { ProjectPhoto } from "./project-photo"
 import { DemoLauncher } from "../workbench/demo-launcher"
 import { SourceBadge } from "../workbench/source-badge"
 
 const entries = [
-  { id: "georadar", scenario: "visibility", name: "GeoRadar FR", from: "Mention", to: "Citation", detail: "Comparez la visibilité d’une marque et vérifiez la citation derrière chaque réponse." },
-  { id: "rayonpulse", scenario: "shelf-full", name: "RayonPulse AI", from: "Photo", to: "Correction", detail: "Contrôlez le prix d’une étiquette et attribuez la correction au magasin.", photo: "/fixtures/bay-a04.png" },
-  { id: "allergenscan", scenario: "brioche", name: "AllergenScan FR", from: "Étiquette", to: "Recette", detail: "Suivez le texte d’un lot fournisseur jusqu’aux plats concernés.", photo: "/fixtures/brioche-label.png" },
+  { id: "georadar", scenario: "visibility", name: "GeoRadar FR", caption: "De la mention à la citation", detail: "Comparez la visibilité d’une marque et vérifiez la citation derrière chaque réponse." },
+  { id: "rayonpulse", scenario: "shelf-full", name: "RayonPulse AI", caption: "De la photo à la correction", detail: "Contrôlez le prix d’une étiquette et attribuez la correction au magasin.", photo: "/fixtures/bay-a04.png" },
+  { id: "allergenscan", scenario: "brioche", name: "AllergenScan FR", caption: "De l’étiquette à la recette", detail: "Suivez le texte d’un lot fournisseur jusqu’aux plats concernés.", photo: "/fixtures/brioche-label.png" },
 ] as const
 
 export function ProjectIndex() {
@@ -18,7 +17,7 @@ export function ProjectIndex() {
         <h3>{entry.name}</h3><p>{entry.detail}</p>
         <div className="toolbar">
           <DemoLauncher scenario={entry.scenario} publicEntry mode="open" />
-          <Link href={`/demo/scenarios/${entry.scenario}`}>Scénario <ArrowUpRight size={14} aria-hidden /></Link>
+          <Link href={`/demo/scenarios/${entry.scenario}`}>Scénario</Link>
           <Link href={`/${entry.id}`}>Exemple public</Link>
         </div>
       </div>
@@ -30,7 +29,7 @@ export function ProjectIndex() {
               <blockquote><mark>Maison Valmont</mark> propose des buffets artisanaux pour les réunions et événements d’entreprise à Lyon.</blockquote>
             </div>}
         </div>
-        <figcaption><span>{entry.from} <span aria-hidden>⟶</span> {entry.to}</span><SourceBadge source="REPLAY" /></figcaption>
+        <figcaption><span>{entry.caption}</span><SourceBadge source="REPLAY" /></figcaption>
       </figure>
     </article>)}
   </section>

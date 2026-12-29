@@ -34,7 +34,7 @@ function EntryForm() {
       <button className="primary" disabled={access.pending || demo.pending}>Ouvrir l’espace</button>
       <ActionError error={access.error} />
     </form>
-    <section className="ruled-section">
+    <section className="ruled-section entry-demo">
       <h2>Espace de démonstration</h2>
       <button type="button" disabled={demo.pending || access.pending} onClick={() => void demo.run(async () => {
         const session = await apiRequest<{ workspaceId: string }>("/v1/auth/dev-session", jsonRequest("POST"))

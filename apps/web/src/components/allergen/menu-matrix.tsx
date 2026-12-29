@@ -1,7 +1,7 @@
 "use client"
 
 import { EU_ALLERGEN_LABELS_FR } from "@portfolio/contracts"
-import { AlertCircle, Check, Eye, Minus } from "lucide-react"
+import { AlertCircle, Check, Eye } from "lucide-react"
 import Link from "next/link"
 import { useRef, useState, type KeyboardEvent } from "react"
 import { useApiResource } from "@/hooks/use-api-resource"
@@ -24,9 +24,13 @@ export function cellText(cell: Cell) {
 }
 
 export function CellStatus({ cell, compact = false }: { cell: Cell; compact?: boolean }) {
-  const Icon = cell.unresolved ? AlertCircle : cell.contains ? Check : cell.mayContain ? Eye : Minus
+  const Icon = cell.unresolved ? AlertCircle : cell.contains ? Check : cell.mayContain ? Eye : null
   const state = cell.unresolved ? "unresolved" : cell.contains ? "contains" : cell.mayContain ? "precaution" : "blank"
-  return <span className="matrix-state" data-state={state}><Icon size={15} aria-hidden /><span className={compact ? "sr-only" : undefined}>{cellText(cell)}</span></span>
+  const combined = Number(cell.contains) + Number(cell.mayContain) + Number(cell.unresolved) > 1
+  return <span className="matrix-state" data-state={state}>
+    {Icon && <Icon size={15} aria-hidden />}
+    <span className={compact && Icon && !combined ? "sr-only" : undefined}>{cellText(cell)}</span>
+  </span>
 }
 
 export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
@@ -102,42 +106,47 @@ export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
       </>}
       {audience === "interne" && !!rows.length && <ul className="matrix-legend" aria-label="Légende des états">
         <li><Check size={15} aria-hidden /> Contient</li><li><Eye size={15} aria-hidden /> Traces possibles</li>
-        <li><AlertCircle size={15} aria-hidden /> À vérifier</li><li><Minus size={15} aria-hidden /> Aucune déclaration relevée</li>
+        <li><AlertCircle size={15} aria-hidden /> À vérifier</li><li>Aucune déclaration relevée</li>
       </ul>}
-      {!!rows.length && <div className="table-scroll menu-scroll">
-        <table className="menu-table">
-          <caption className="sr-only">Allergènes déclarés par plat</caption>
-          <thead><tr><th scope="col" className="dish-column">Plat</th>{data.categories.map(value => <th key={value} scope="col">{EU_ALLERGEN_LABELS_FR[value]}</th>)}</tr></thead>
-          <tbody>{rows.map((dish, row) => <tr key={dish.dishId}>
-            <th scope="row" className="dish-column"><strong>{dish.dishName}</strong><small>{dish.dishCategory} · r{dish.dishRevisionNumber}{dish.evidenceSources?.includes("REPLAY") && " · Rejeu"}</small>
-              {audience === "interne" && <><Status tone={dish.status === "REVIEW_REQUIRED" ? "warning" : "ok"}>{labelStates[dish.status] ?? dish.status}</Status>
-                {!asOf && session?.capabilities.sign && <button type="button" className="edit-dish" aria-label={`Modifier ${dish.dishName}`} onClick={() => selection.set({ modifier: dish.dishId, plat: null, allergene: null })}>Modifier</button>}</>}
-            </th>
-            {dish.cells.map((cell, col) => <td key={cell.category}>
-              {audience === "salle" ? <CellStatus cell={cell} /> : <button type="button" className="matrix-cell"
-                tabIndex={(Math.min(position.row, rows.length - 1) === row && position.col === col) ? 0 : -1}
-                ref={node => { if (node) buttons.current.set(`${row}:${col}`, node); else buttons.current.delete(`${row}:${col}`) }}
-                aria-label={`${dish.dishName} · ${EU_ALLERGEN_LABELS_FR[cell.category]} · ${cellText(cell)}`}
-                aria-pressed={selectedDish?.dishId === dish.dishId && selectedCell?.category === cell.category}
-                onFocus={() => setPosition({ row, col })} onKeyDown={event => navigate(event, row, col)}
-                onClick={() => selection.set({ plat: dish.dishId, allergene: cell.category, modifier: null })}><CellStatus cell={cell} compact /></button>}
-            </td>)}
-          </tr>)}</tbody>
-        </table>
-      </div>}
-      {!rows.length && <EmptyState action={audience === "interne" && !asOf && session?.capabilities.manage
-        ? <button className="primary" type="button" onClick={() => selection.set({ modifier: "nouveau" })}>Ajouter un plat</button> : undefined}
-        href={`/allergenscan/w/${wid}/establishments/${eid}/deliveries`}>Aucune recette publiée sur cette page du relevé.</EmptyState>}
-      <div className="toolbar">
-        {cursor && <button type="button" onClick={() => selection.set({ curseur: null, plat: null, allergene: null })}>Première page</button>}
-        {data.nextCursor && <button type="button" onClick={() => selection.set({ curseur: data.nextCursor, asOf: asOf ?? data.asOf, plat: null, allergene: null })}>Page suivante</button>}
+      <div className="split-work has-inspector">
+        <div className="work-content">
+          {!!rows.length && <div className="table-scroll menu-scroll">
+            <table className="menu-table" data-audience={audience}>
+              <caption className="sr-only">Allergènes déclarés par plat</caption>
+              <thead><tr><th scope="col" className="dish-column">Plat</th>{data.categories.map(value => <th key={value} scope="col" data-category={value}>{EU_ALLERGEN_LABELS_FR[value]}</th>)}</tr></thead>
+              <tbody>{rows.map((dish, row) => <tr key={dish.dishId}>
+                <th scope="row" className="dish-column"><strong>{dish.dishName}</strong><small>{dish.dishCategory} · r{dish.dishRevisionNumber}{dish.evidenceSources?.includes("REPLAY") && " · Rejeu"}</small>
+                  {audience === "interne" && <><Status tone={dish.status === "REVIEW_REQUIRED" ? "warning" : "ok"}>{labelStates[dish.status] ?? dish.status}</Status>
+                    {!asOf && session?.capabilities.sign && <button type="button" className="edit-dish" aria-label={`Modifier ${dish.dishName}`} onClick={() => selection.set({ modifier: dish.dishId, plat: null, allergene: null })}>Modifier</button>}</>}
+                </th>
+                {dish.cells.map((cell, col) => <td key={cell.category}>
+                  {audience === "salle" ? <CellStatus cell={cell} /> : <button type="button" className="matrix-cell"
+                    tabIndex={(Math.min(position.row, rows.length - 1) === row && position.col === col) ? 0 : -1}
+                    ref={node => { if (node) buttons.current.set(`${row}:${col}`, node); else buttons.current.delete(`${row}:${col}`) }}
+                    aria-label={`${dish.dishName} · ${EU_ALLERGEN_LABELS_FR[cell.category]} · ${cellText(cell)}`}
+                    aria-pressed={selectedDish?.dishId === dish.dishId && selectedCell?.category === cell.category}
+                    onFocus={event => {
+                      setPosition({ row, col })
+                      event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" })
+                    }} onKeyDown={event => navigate(event, row, col)}
+                    onClick={() => selection.set({ plat: dish.dishId, allergene: cell.category, modifier: null })}><CellStatus cell={cell} compact /></button>}
+                </td>)}
+              </tr>)}</tbody>
+            </table>
+          </div>}
+          {!rows.length && <EmptyState action={audience === "interne" && !asOf && session?.capabilities.manage
+            ? <button className="primary" type="button" onClick={() => selection.set({ modifier: "nouveau" })}>Ajouter un plat</button> : undefined}
+            href={`/allergenscan/w/${wid}/establishments/${eid}/deliveries`}>Aucune recette publiée sur cette page du relevé.</EmptyState>}
+          <div className="toolbar">
+            {cursor && <button type="button" onClick={() => selection.set({ curseur: null, plat: null, allergene: null })}>Première page</button>}
+            {data.nextCursor && <button type="button" onClick={() => selection.set({ curseur: data.nextCursor, asOf: asOf ?? data.asOf, plat: null, allergene: null })}>Page suivante</button>}
+          </div>
+        </div>
+        {audience === "interne" && selectedDish && selectedCell && <Inspector title={`${selectedDish.dishName} · ${EU_ALLERGEN_LABELS_FR[selectedCell.category]}`}
+            close={() => selection.set({ plat: null, allergene: null })}>
+            <CellEvidence key={`${selectedDish.dishRevisionId}:${selectedCell.category}`} cell={selectedCell} revisionId={selectedDish.dishRevisionId} base={base} wid={wid} eid={eid} />
+          </Inspector>}
       </div>
-      {audience === "interne" && selectedDish && selectedCell && <div className="matrix-inspector">
-        <Inspector title={`${selectedDish.dishName} · ${EU_ALLERGEN_LABELS_FR[selectedCell.category]}`}
-          close={() => selection.set({ plat: null, allergene: null })}>
-          <CellEvidence key={`${selectedDish.dishRevisionId}:${selectedCell.category}`} cell={selectedCell} revisionId={selectedDish.dishRevisionId} base={base} wid={wid} eid={eid} />
-        </Inspector>
-      </div>}
       {audience === "interne" && !asOf && (editingDish ? session?.capabilities.sign : edit === "nouveau" && session?.capabilities.manage) && <Inspector drawer title={editingDish ? `Modifier ${editingDish.dishName}` : "Ajouter un plat"}
         close={() => selection.set({ modifier: null })}>
         <DishEditor key={edit} dish={editingDish} base={base} eid={eid} saved={() => { selection.set({ modifier: null }); resource.refresh() }} />

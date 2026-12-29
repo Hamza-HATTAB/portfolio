@@ -42,7 +42,7 @@ export function PagePatch({ endpoint, page, operation, select }: { endpoint: str
     ["metaDescription", "Description relevée", page.facts?.metaDescription],
   ]
   const url = safeHttpUrl(page.finalUrl ?? page.requestedUrl)
-  return <div className="evidence-stack">
+  return <div className="evidence-stack patch-evidence">
     {url && <a href={url} target="_blank" rel="noreferrer">{url}</a>}
     <ResourceState resource={resource} />
     <div className="patch-comparison"><section className="evidence-stack">
@@ -75,6 +75,6 @@ export function PagePatch({ endpoint, page, operation, select }: { endpoint: str
       const tags = htmlTags[source ?? ""]
       return <div key={source}><dt>{title}</dt><dd><code>{tags?.[0]}{grounded ? <mark>{text}</mark> : text}{tags?.[1]}</code></dd></div>
     })}</dl></section></div>
-    <details><summary>JSON-LD existant</summary><pre>{JSON.stringify(page.existingJsonLd, null, 2)}</pre></details>
+    <details className="work-details"><summary>JSON-LD existant</summary><pre>{JSON.stringify(page.existingJsonLd, null, 2)}</pre></details>
   </div>
 }

@@ -11,14 +11,17 @@ export function FindingEvidence({ audit, finding, observation }: { audit: Audit;
   const sku = audit.comparisonSnapshot?.catalog.find(item => item.id === finding?.skuId)
   const observed = finding?.actualCents ?? observation?.shelfCents
   const expected = finding?.expectedCents
+  const delta = observed != null && expected != null ? observed - expected : null
   return <div className="evidence-stack">
     {observation && <><h3>{observation.rawText}</h3><p>{[observation.packText, observation.ean13].filter(Boolean).join(" · ")}</p></>}
     {finding && <>
       <h3>{findingLabels[finding.issue] ?? "Écart à examiner"}</h3>
       <dl className="price-pair">
-        <div><dt>Étiquette observée</dt><dd>{formatCents(finding.actualCents ?? observation?.shelfCents)}</dd></div>
+        <div><dt>Étiquette observée</dt><dd>{formatCents(observed)}</dd></div>
         <div><dt>Prix attendu lors de la capture</dt><dd>{formatCents(expected)}</dd></div>
-        {observed != null && expected != null && <div className="price-delta"><dt>Écart</dt><dd>{observed > expected ? "+" : ""}{formatCents(observed - expected)}</dd></div>}
+        {delta !== null && <div className="price-delta" data-direction={delta > 0 ? "higher" : delta < 0 ? "lower" : "equal"}>
+          <dt>Écart</dt><dd>{delta > 0 ? "+" : ""}{formatCents(delta)}</dd>
+        </div>}
       </dl>
       <p>{finding.reason}</p>
       {finding.decision && <p><Status tone="ok">{outcomes[finding.decision] ?? finding.decision}</Status> {finding.decisionReason}</p>}
