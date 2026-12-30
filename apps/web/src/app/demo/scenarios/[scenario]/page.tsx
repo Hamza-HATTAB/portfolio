@@ -59,7 +59,7 @@ async function ScenarioEntry({ params }: ScenarioProps) {
       <section className="entry-main">
         <Link href="/">Retour au portfolio</Link>
         <div><SourceBadge source="REPLAY" /><h1>{scenarios[id].title}</h1></div>
-        <p>Le scénario utilise les données de démonstration et exécute le traitement sur le worker local.</p>
+        <p>Le scénario utilise les données de démonstration et exécute le traitement sur le service de traitement en arrière-plan.</p>
         <DemoLauncher key={id} scenario={id} publicEntry mode={id === "shelf-partial" ? "replay" : "both"} />
       </section>
       <aside className="entry-pipeline" aria-label="Pipeline d’exécution">

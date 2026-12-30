@@ -31,6 +31,16 @@ export function ArchitectureStrip() {
   const worker = heartbeatAge <= 20_000 ? "Actif" : heartbeatAge < 35_000 ? "Signal ancien" : "Indisponible"
   const spend = data?.spendBucket
   const products: Record<string, string> = { geo: "GeoRadar", rayon: "RayonPulse", allergen: "AllergenScan" }
+  const eventLabels: Record<string, string> = {
+    queued: "En file",
+    started: "Démarré",
+    progress: "En cours",
+    completed: "Terminé",
+    reviewed: "Revu",
+    failed: "Échoué",
+    cancelled: "Annulé",
+    partial: "Partiel",
+  }
   return <section id="architecture" className="architecture-strip" aria-labelledby="arch-heading">
     <header>
       <h2 id="arch-heading">Télémétrie de l’architecture</h2>
@@ -52,7 +62,7 @@ export function ArchitectureStrip() {
     </div>
     {!!data?.recentOperations.length && <ul className="architecture-events" aria-label="Dernières opérations enregistrées">
       {data.recentOperations.slice(0, 3).map(item => <li key={`${item.operationId}:${item.seq}`}>
-        <SourceBadge source={item.source} /><span>{products[item.product] ?? item.product} · {item.type}</span>
+        <SourceBadge source={item.source} /><span>{products[item.product] ?? item.product} · {eventLabels[item.type] ?? item.type}</span>
         <time dateTime={item.createdAt}>{formatDate(item.createdAt, "Europe/Paris", true)}</time>
       </li>)}
     </ul>}

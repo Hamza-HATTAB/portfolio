@@ -1,6 +1,7 @@
 import { AuthService } from '../auth/auth.service';
 import { prisma } from '../lib/prisma';
 import { AssetsService } from '../media/assets.service';
+import { hostedDemoSeedEnabled } from './demo-config';
 import { demoWorkspace, fixtureId } from './demo-manifest';
 import { seedFixtureAssets } from './fixture-assets';
 import { requireLocalReplay } from './fixture-registry';
@@ -11,8 +12,8 @@ import { seedRayonPulse } from './seed-rayonpulse';
 export async function seedDemo() {
   requireLocalReplay(demoWorkspace);
   const database = new URL(process.env.DATABASE_URL ?? '');
-  if (!['localhost', '127.0.0.1', '[::1]', 'postgres'].includes(database.hostname)) {
-    throw new Error('Demo seed requires a local PostgreSQL database');
+  if (!hostedDemoSeedEnabled() && !['localhost', '127.0.0.1', '[::1]', 'postgres'].includes(database.hostname)) {
+    throw new Error('Demo seed requires a local PostgreSQL database or ALLOW_HOSTED_DEMO_SEED=true');
   }
   return prisma.$transaction(async tx => {
     const [lock] = await tx.$queryRaw<Array<{ acquired: boolean }>>`

@@ -291,6 +291,9 @@
     max-block-size: calc(100dvh - 2rem);
     overflow: auto;
     scroll-padding-block-start: 5rem;
+    background: var(--surface);
+    isolation: isolate;
+    opacity: 1;
   }
   .inspector-sheet.drawer-sheet {
     inset: 0 0 0 auto;

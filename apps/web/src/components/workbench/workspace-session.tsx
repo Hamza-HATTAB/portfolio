@@ -25,6 +25,13 @@ export function WorkspaceSessionProvider({ wid, children }: { wid: string; child
   </WorkspaceSession.Provider>
 }
 
+const roleLabels: Record<string, string> = {
+  OWNER: "Propriétaire",
+  MANAGER: "Responsable",
+  OPERATOR: "Opérateur",
+  REVIEWER: "Réviseur",
+}
+
 export function WorkspaceSessionStatus({ wid }: { wid: string }) {
   const { session, error, loading } = useContext(WorkspaceSession)
   const reconnect = useAction()
@@ -35,7 +42,7 @@ export function WorkspaceSessionStatus({ wid }: { wid: string }) {
   return <>
     <div className="workspace-session" aria-label="Session">
       <strong>{session?.workspaceName ?? wid}</strong>
-      {session ? <span>{session.role} · {session.demo ? "Démonstration" : "Session authentifiée"}</span>
+      {session ? <span>{roleLabels[session.role] ?? session.role} · {session.demo ? "Démonstration" : "Session authentifiée"}</span>
         : <span>{loading ? "Vérification de la session…" : "Session indisponible"}</span>}
       {error && wid !== "legacy-demo" && <a href="/espaces">Reconnecter l’espace</a>}
       {wid === "legacy-demo" && (error || session?.demo) && <button type="button" disabled={reconnect.pending}

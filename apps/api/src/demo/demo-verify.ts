@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { prisma } from '../lib/prisma';
 import { MatrixService } from '../modules/allergenscan/matrix.service';
+import { demoReplayEnabled, hostedDemoEnabled, localDemoEnabled } from './demo-config';
 import { demoManifest, demoWorkspace as workspaceId, fixtureId } from './demo-manifest';
 import { fixtureSha256 } from './fixture-registry';
 
@@ -21,15 +22,19 @@ export async function demoCounts() {
 
 export async function verifyDemo(baseUrl: string) {
   const base = new URL(baseUrl);
-  assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(base.hostname), 'Verification requires a local API');
+  assert.ok(
+    hostedDemoEnabled() || ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname),
+    'Verification requires a local API or ALLOW_HOSTED_DEMO=true',
+  );
+  assert.ok(demoReplayEnabled(), 'Demo replay is disabled');
   const request = (path: string, options?: RequestInit) => fetch(new URL(path, base), {
     ...options, redirect: 'error', signal: AbortSignal.timeout(8000),
   });
   const login = await request('/v1/auth/dev-session', { method: 'POST' });
-  assert.equal(login.status, 200, 'Local demo login failed. Check demo configuration.');
+  assert.equal(login.status, 200, 'Demo login failed. Check demo configuration.');
   const session = await login.json();
   assert.equal(session.workspaceId, workspaceId);
-  assert.equal(session.role, 'MANAGER');
+  assert.equal(session.role, localDemoEnabled() ? 'MANAGER' : 'OPERATOR');
   const cookie = login.headers.get('set-cookie')?.split(';')[0];
   assert.ok(cookie, 'Demo login did not provide a session');
   for (const entry of demoManifest().assets) {

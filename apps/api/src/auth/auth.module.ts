@@ -6,7 +6,7 @@ import { AuthService, checkBrowserOrigin } from './auth.service';
 import { RolesGuard } from './roles.guard';
 import { SESSION_COOKIE, SESSION_SECONDS } from './tokens';
 import { WorkspaceGuard } from './workspace.guard';
-import { localDemoEnabled } from '../demo/demo-config';
+import { demoReplayEnabled, localDemoEnabled } from '../demo/demo-config';
 import { prisma } from '../lib/prisma';
 import type { AuthorizedWorkspaceRequest } from './decorators';
 
@@ -24,7 +24,7 @@ class WorkspaceIdentityController {
     const sign = manage || role === 'REVIEWER';
     return {
       workspaceId, workspaceName: workspace.name, userId: request.principal.id, role, demo,
-      capabilities: { manage, operate, review: operate || sign, sign, replay: demo && localDemoEnabled() && operate },
+      capabilities: { manage, operate, review: operate || sign, sign, replay: demo && demoReplayEnabled() && operate },
     };
   }
 }

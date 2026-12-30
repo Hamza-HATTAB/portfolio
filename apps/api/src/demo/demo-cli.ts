@@ -3,7 +3,7 @@ import Redis from 'ioredis';
 import { DEMO_ISSUER, DEMO_MANAGER_SUBJECT } from '../auth/tokens';
 import { WORKER_HEARTBEAT_KEY } from '../jobs/job-worker.service';
 import { pgPool, prisma } from '../lib/prisma';
-import { localDemoEnabled } from './demo-config';
+import { demoReplayEnabled } from './demo-config';
 import { AssetsService } from '../media/assets.service';
 import { fixtureSha256 } from './fixture-registry';
 import { demoManifest, demoWorkspace, fixtureFile, fixtureId } from './demo-manifest';
@@ -48,7 +48,7 @@ async function doctor() {
     heartbeat(),
   ]);
   const report = {
-    database, ...health, demoMode: localDemoEnabled(), demoManager: membership === 1,
+    database, ...health, demoMode: demoReplayEnabled(), demoManager: membership === 1,
     stableSecret: Buffer.byteLength(process.env.AUTH_DEMO_SECRET ?? '') >= 32,
     budget: !!budget && budget.capMicroEur > 0n,
     liveGeoPricing: !!process.env.GEO_GEMINI_PRICE_VERSION && /^[1-9]\d*$/.test(process.env.GEO_GEMINI_RESERVATION_MICRO_EUR ?? ''),
