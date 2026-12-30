@@ -19,7 +19,7 @@ export function useApiResource<T>(path: string | undefined) {
       try {
         const response = await apiResponse(endpoint, { signal })
         const data = await response.json() as T
-        if (!signal.aborted) setResult({ key, path: endpoint, value: { data, etag: response.headers.get("etag") ?? undefined, loading: false } })
+        if (!signal.aborted) setResult({ key, path: endpoint, value: { data, etag: response.headers.get("etag")?.replace(/^W\//, "") ?? undefined, loading: false } })
       } catch (reason) {
         if (!signal.aborted) setResult({ key, path: endpoint, value: {
           error: apiErrorMessage(reason), status: reason instanceof ApiError ? reason.status : undefined, loading: false,

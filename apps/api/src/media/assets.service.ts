@@ -6,11 +6,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { mkdir, open, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import type { Readable } from 'node:stream';
 import type { Request } from 'express';
 import { z } from 'zod';
 import sharp from 'sharp';
 import { BlobEvidence } from './blob-evidence';
 import type { Principal } from '../auth/decorators';
+import { demoReplayEnabled } from '../demo/demo-config';
+import { demoManifest, demoWorkspace, fixtureFile, fixtureId } from '../demo/demo-manifest';
 import { requireLocalReplay } from '../demo/fixture-registry';
 import type { EvidenceAsset } from '../generated/prisma/client';
 import { prisma } from '../lib/prisma';
@@ -222,12 +225,20 @@ export class AssetsService {
     if (!asset?.mime || !asset.byteLength || !/^[a-f0-9-]{36}$/.test(asset.objectKey)) {
       throw new NotFoundException('Evidence content was not found');
     }
-    const content = this.blob ? await this.blob.open(asset.objectKey) : await this.openLocal(asset.objectKey);
+    let content: Readable | Buffer | null = (this.blob
+      ? await this.blob.open(asset.objectKey) : await this.openLocal(asset.objectKey)) ?? null;
+    if (!content && workspaceId === demoWorkspace && demoReplayEnabled()) {
+      const entry = demoManifest().assets.find(item => fixtureId(item.key) === id);
+      if (entry) {
+        const bytes = fixtureFile(entry.path);
+        if (createHash('sha256').update(bytes).digest('hex') === asset.sha256) content = bytes;
+      }
+    }
     if (!content) throw new NotFoundException('Evidence content was not found');
-    return {
-      stream: new StreamableFile(content, { type: asset.mime, length: asset.byteLength }),
-      sha256: asset.sha256,
-    };
+    const stream = Buffer.isBuffer(content)
+      ? new StreamableFile(content, { type: asset.mime, length: asset.byteLength })
+      : new StreamableFile(content, { type: asset.mime, length: asset.byteLength });
+    return { stream, sha256: asset.sha256 };
   }
 
   private async decodeDimensions(content: Buffer) {
@@ -254,7 +265,7 @@ export class AssetsService {
 
   private async openLocal(key: string) {
     const file = await open(join(this.directory, key), constants.O_RDONLY | constants.O_NOFOLLOW).catch((error) => {
-      if (error.code === 'ENOENT') return null;
+      if (error.code === 'ENOENT' || error.code === 'EACCES') return null;
       throw error;
     });
     return file?.createReadStream();

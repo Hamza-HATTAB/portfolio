@@ -47,7 +47,7 @@ export function DishEditor({ dish, base, eid, saved }: { dish?: Dish; base: stri
         if (new Set(ingredients.map(item => item.labelRevisionId)).size !== ingredients.length) throw new Error("Chaque étiquette signée doit être distincte.")
         const response = await apiResponse(`${base}/dishes/${dishId}/revisions`, jsonRequest("POST", { ingredients, recipeCompleteness: form.get("completeness") }))
         const result = await response.json() as { id: string; number: number }
-        setDraft({ ...result, etag: response.headers.get("etag") ?? "" })
+        setDraft({ ...result, etag: response.headers.get("etag")?.replace(/^W\//, "") ?? "" })
       })}>
         {rows.map((index, order) => <fieldset key={index}><legend>Ingrédient {order + 1}</legend>
           <label>Nom de l’ingrédient <input name={`name-${index}`} required maxLength={200} /></label>
