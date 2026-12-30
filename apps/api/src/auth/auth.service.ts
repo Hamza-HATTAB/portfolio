@@ -8,7 +8,7 @@ import {
   DEMO_ISSUER, DEMO_MANAGER_SUBJECT, DEMO_SUBJECT, SESSION_SECONDS, signSession, verifyToken,
 } from './tokens';
 import { corsOrigins } from '../lib/cors';
-import { localDemoEnabled } from '../demo/demo-config';
+import { hostedDemoSeedEnabled, localDemoEnabled } from '../demo/demo-config';
 
 export function checkBrowserOrigin(request: Request) {
   const origin = request.get('Origin');
@@ -94,7 +94,7 @@ export class AuthService {
   }
 
   async provisionDemoIdentity(requestId: string, manager: boolean) {
-    if (!this.demoEnabled() || (manager && !localDemoEnabled())) {
+    if (!this.demoEnabled() || (manager && !localDemoEnabled() && !hostedDemoSeedEnabled())) {
       throw new NotFoundException('Demo identity provisioning is disabled');
     }
     const identity = { issuer: DEMO_ISSUER, subject: manager ? DEMO_MANAGER_SUBJECT : DEMO_SUBJECT };
