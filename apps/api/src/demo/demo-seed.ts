@@ -36,5 +36,5 @@ export async function seedDemo() {
       });
     }
     return { workspaceId: demoWorkspace, brandId, version: 'v1' };
-  }, { timeout: 60_000 });
+  }, { timeout: 300_000, maxWait: 30_000 });
 }
