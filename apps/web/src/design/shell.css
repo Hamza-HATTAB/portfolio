@@ -151,9 +151,9 @@
 .row-link small { display: block; }
 .split-work { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--step-5); min-inline-size: 0; }
 .split-work > * { min-inline-size: 0; }
-@container work-main (width > 60rem) {
+@container work-main (width >= 54rem) {
   .split-work.has-inspector:has(> .inspector-side) {
-    grid-template-columns: minmax(0, 1fr) clamp(22rem, 38cqi, 28rem);
+    grid-template-columns: minmax(0, 1fr) clamp(20rem, 36cqi, 26rem);
   }
   .split-work > .inspector-side {
     position: sticky;

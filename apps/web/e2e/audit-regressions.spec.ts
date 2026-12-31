@@ -189,7 +189,7 @@ test("RayonPulse: non-opaque marker tint, inline validation, sticky task inspect
   await expect(taskPanel).toBeVisible()
   if (page.viewportSize()!.width >= 1024) {
     const box = await taskPanel.boundingBox()
-    expect(box && box.y < page.viewportSize()!.height).toBe(true)
+    expect(box && box.y < page.viewportSize()!.height && box.x > 600).toBe(true)
   }
   expect(unhandled).toEqual([])
 })

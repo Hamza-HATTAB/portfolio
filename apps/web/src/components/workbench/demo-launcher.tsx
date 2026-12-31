@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useRef, useState, useTransition } from "react"
-import { activateDemoSession, markDemoSession } from "@/lib/demo-session"
+import { activateDemoSession, hasKnownDemoSession, markDemoSession } from "@/lib/demo-session"
 import { notifyOperationChange } from "@/lib/operation-telemetry"
 import { apiRequest, ApiError, jsonRequest, workspaceApi } from "@/lib/api"
 import { demoWorkspace, scenarioDestination, scenarios, type Scenario, type ScenarioManifest } from "@/lib/demo-scenarios"
@@ -27,6 +27,7 @@ export function DemoLauncher({ scenario, wid = demoWorkspace, manifest, publicEn
       setOpening(replay ? "replay" : "open")
       let data = manifest
       if (!data) {
+        if (publicEntry && !hasKnownDemoSession()) await activateDemoSession()
         const read = () => apiRequest<ScenarioManifest>(path)
         const response = await read().catch(async error => {
           if (!publicEntry || !(error instanceof ApiError) || ![401, 403].includes(error.status)) throw error

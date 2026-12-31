@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useSearchParams } from "next/navigation"
 import { products, type Product } from "@/lib/products"
 import { NavDrawer } from "./nav-drawer"
 import { WorkspaceOperations } from "./workspace-operations"
@@ -9,6 +9,8 @@ import type { ReactNode } from "react"
 
 export function Workspace({ product, wid, children }: { product: Product; wid: string; children: ReactNode }) {
   const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const guestView = product === "allergenscan" && searchParams.get("vue") === "salle"
   const base = `/${product}/w/${wid}`
   const { name, entry } = products[product]
   const establishment = product === "allergenscan" ? pathname.split("/")[5] : undefined
@@ -35,6 +37,6 @@ export function Workspace({ product, wid, children }: { product: Product; wid: s
       <div className="rail-links">{routeLinks()}{workspaceLinks()}</div>
       <NavDrawer key={pathname}>{close => <>{routeLinks(close)}{workspaceLinks(close)}</>}</NavDrawer>
     </nav>
-    <div className="work-main"><WorkspaceOperations wid={wid} product={product} />{children}</div>
+    <div className="work-main">{!guestView && <WorkspaceOperations wid={wid} product={product} />}{children}</div>
   </div>
 }
