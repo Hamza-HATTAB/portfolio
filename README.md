@@ -2,7 +2,7 @@
 
 Three French-language verification applications built on a shared **Next.js 16 + NestJS + PostgreSQL + Redis/BullMQ** architecture with resumable Server-Sent Events (SSE), optimistic concurrency, and React Native (Expo) mobile clients.
 
-**Live Interactive Demo:** [https://portfolio-seven-pi-58unne0xnm.vercel.app/](https://portfolio-seven-pi-58unne0xnm.vercel.app/)
+**Live Interactive Demo:** [https://hamza-ops-suite.vercel.app/](https://hamza-ops-suite.vercel.app/)
 
 ---
 
