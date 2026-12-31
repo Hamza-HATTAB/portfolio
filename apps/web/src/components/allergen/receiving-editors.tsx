@@ -1,5 +1,6 @@
 "use client"
 
+import { Select } from "@/components/workbench/form-controls"
 import { useState } from "react"
 import { apiRequest, jsonRequest } from "@/lib/api"
 import { CreateDrawer } from "../workbench/create-drawer"
@@ -27,11 +28,11 @@ export function SupplierProductEditor({ path, suppliers, saved }: { path: string
 
 export function SupplierSelect({ suppliers, value, onChange }: { suppliers: Supplier[]; value?: string; onChange?: (id: string) => void }) {
   const [selected, setSelected] = useState("")
-  return <label>Fournisseur <select required name="supplier" value={value ?? selected} onChange={event => {
+  return <label>Fournisseur <Select required name="supplier" value={value ?? selected} onChange={event => {
     setSelected(event.target.value)
     onChange?.(event.target.value)
   }}>
     <option value="">Choisir</option>
     {suppliers.filter(item => !item.archivedAt).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-  </select></label>
+  </Select></label>
 }

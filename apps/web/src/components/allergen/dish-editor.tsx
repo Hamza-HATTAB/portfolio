@@ -1,5 +1,6 @@
 "use client"
 
+import { Select } from "@/components/workbench/form-controls"
 import { useState } from "react"
 import { useApiResource } from "@/hooks/use-api-resource"
 import { apiRequest, apiResponse, jsonRequest, queryString } from "@/lib/api"
@@ -26,8 +27,8 @@ export function DishEditor({ dish, base, eid, saved }: { dish?: Dish; base: stri
       }))
       setDishId(created.id)
     })}>
-      <label>Nom du plat <input name="name" required maxLength={200} /></label>
-      <label>Catégorie <input name="category" required maxLength={120} /></label>
+      <label>Nom du plat <input name="name" placeholder="Ex. : Brioche au beurre" required maxLength={200} /></label>
+      <label>Catégorie <input name="category" placeholder="Ex. : Dessert" required maxLength={120} /></label>
       <button className="primary" disabled={action.pending}>Créer le plat</button><ActionError error={action.error} />
     </form> : draft ? <div className="evidence-stack">
       <h3>Révision {draft.number} enregistrée</h3>
@@ -50,8 +51,8 @@ export function DishEditor({ dish, base, eid, saved }: { dish?: Dish; base: stri
         setDraft({ ...result, etag: response.headers.get("etag")?.replace(/^W\//, "") ?? "" })
       })}>
         {rows.map((index, order) => <fieldset key={index}><legend>Ingrédient {order + 1}</legend>
-          <label>Nom de l’ingrédient <input name={`name-${index}`} required maxLength={200} /></label>
-          <label>Étiquette signée <select required value={selectedLabels[index] ?? ""} onChange={event => {
+          <label>Nom de l’ingrédient <input name={`name-${index}`} placeholder="Nom de l’ingrédient" required maxLength={200} /></label>
+          <label>Étiquette signée <Select required value={selectedLabels[index] ?? ""} onChange={event => {
             const value = event.target.value
             setSelectedLabels(current => ({ ...current, [index]: value }))
           }}>
@@ -61,13 +62,13 @@ export function DishEditor({ dish, base, eid, saved }: { dish?: Dish; base: stri
               const revision = scan.revisions![0]
               return <option key={revision.id} value={revision.id}>{line.supplierProduct.name} · {line.delivery.supplier.name} · lot {line.lotCode} · r{revision.number}</option>
             })}
-          </select></label>
+          </Select></label>
           {rows.length > 1 && <button type="button" onClick={() => setRows(rows.filter(row => row !== index))}>Retirer cet ingrédient</button>}
         </fieldset>)}
         <button type="button" disabled={rows.length >= 200} onClick={() => { setRows([...rows, nextIndex]); setNextIndex(nextIndex + 1) }}>Ajouter un ingrédient</button>
-        <label>Couverture de la recette <select name="completeness" defaultValue="PARTIAL">
+        <label>Couverture de la recette <Select name="completeness" defaultValue="PARTIAL">
           <option value="PARTIAL">Recette partielle</option><option value="COMPLETE">Recette complète</option>
-        </select></label>
+        </Select></label>
         <button className="primary" disabled={action.pending || !revisions.length}>Créer la révision de recette</button>
         {labels.data && !revisions.length && <p>Aucune étiquette signée disponible sur les pages chargées.</p>}
         <ActionError error={action.error} />

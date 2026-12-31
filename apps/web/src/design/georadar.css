@@ -1,4 +1,4 @@
-html:has(.georadar) {
+html:has(> body > [data-site-product="georadar"]) {
   --canvas: #101318;
   --surface: #171c24;
   --raised: #202733;
@@ -18,7 +18,33 @@ html:has(.georadar) {
 
 .georadar .public-heading .eyebrow { color: var(--accent); }
 .georadar .geo-evidence-grid > div { border-block-start: 1px solid var(--line); padding-block-start: var(--step-3); }
-.georadar .geo-filters { padding: var(--step-3) var(--step-4); border-block: 1px solid var(--line); }
+.georadar .geo-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: var(--step-3);
+  padding: var(--step-3) var(--step-4);
+  border-block: 1px solid var(--line);
+}
+.georadar .geo-date-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(9.5rem, 1fr));
+  gap: var(--step-3);
+}
+@media (max-width: 72rem) {
+  .georadar .geo-filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+}
+.georadar .geo-history-row {
+  display: grid;
+  grid-template-columns: minmax(9.5rem, 1.3fr) minmax(8rem, 1fr) auto auto;
+  align-items: center;
+  gap: var(--step-3);
+}
+@media (max-width: 47.9375rem) {
+  .georadar .geo-history-row { grid-template-columns: minmax(0, 1fr) auto; }
+}
+.georadar .geo-brands > .row-link { display: flex; }
+.georadar .geo-brands > .row-link p:not(.sampled) { color: var(--muted); }
 
 .geo-trend {
   display: grid;
@@ -66,13 +92,31 @@ html:has(.georadar) {
 }
 .citation-list li[data-selected="true"] { background: var(--raised); border-inline-start-color: var(--accent); }
 .citation-list li > a { flex: 1 1 10ch; }
+.citation-excerpt {
+  display: grid;
+  gap: var(--step-2);
+  inline-size: 100%;
+  padding: var(--step-3);
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--control-radius);
+  background: var(--raised);
+}
+.citation-excerpt-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--step-2); align-items: baseline; }
 
 .patch-comparison { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--step-5); width: 100%; }
 .patch-comparison .source-excerpts { grid-template-columns: minmax(0, 1fr); }
 .patch-evidence > .work-details { width: 100%; }
 .patch-list { padding-inline-start: 0; list-style: none; width: 100%; }
-.patch-list li { display: grid; min-inline-size: 0; gap: var(--step-1); }
-.patch-list button { justify-content: flex-start; text-align: start; }
+.patch-list li { display: grid; min-inline-size: 0; gap: var(--step-2); }
+.patch-op-chip {
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  justify-content: flex-start;
+  text-align: start;
+  flex-wrap: wrap;
+}
+.patch-op-label { font-weight: 600; color: var(--accent); }
 .diff-code { padding: var(--step-2); font: 400 0.8125rem/1.25rem var(--data); }
 .diff-line { display: grid; grid-template-columns: 4ch minmax(0, 1fr); gap: var(--step-2); }
 .diff-line-number { color: var(--muted); text-align: end; user-select: none; }
@@ -86,3 +130,11 @@ html:has(.georadar) {
 .prompt-comparison { display: flex; flex-wrap: wrap; gap: var(--step-4); }
 .prompt-comparison > section { flex: 1 1 16rem; min-inline-size: 0; padding: var(--step-3); background: var(--surface); border-inline-start: 1px solid var(--line); }
 .prompt-comparison h2 { margin-block-end: var(--step-3); }
+.prompt-diff-list { display: grid; gap: var(--step-2); margin: 0; padding-inline-start: 1.3rem; }
+.prompt-diff-list li { padding: var(--step-1) var(--step-2); border-radius: 4px; }
+.prompt-diff-list li[data-diff="added"] { background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.prompt-diff-list li[data-diff="removed"] { background: color-mix(in srgb, var(--warning) 10%, transparent); }
+.prompt-diff-list li[data-diff="modified"] { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.prompt-diff-list ins { text-decoration: none; font-weight: 500; }
+.prompt-diff-list del { color: var(--muted); }
+.diff-tag { font: 600 0.75rem/1 var(--body); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-inline-end: 0.35rem; }

@@ -1,5 +1,6 @@
 "use client"
 
+import { Summary } from "@/components/workbench/form-controls"
 import { Check, Eye } from "lucide-react"
 import { useState } from "react"
 import { MarkedText } from "../workbench/controls"
@@ -20,7 +21,7 @@ export function AllergenPublicExample() {
       </tr></tbody>
     </table></div>
     <details className="work-details">
-      <summary>Voir l’étiquette de démonstration</summary>
+      <Summary>Voir l’étiquette de démonstration</Summary>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img className="label-photo" src="/fixtures/brioche-label.png" alt="Étiquette synthétique de la brioche du lot BR-261201" />
     </details>

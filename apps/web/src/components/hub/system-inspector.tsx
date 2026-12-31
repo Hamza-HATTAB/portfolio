@@ -1,6 +1,7 @@
+import { Summary } from "@/components/workbench/form-controls"
 export function SystemInspector() {
   return <details className="system-inspector">
-    <summary>Services et mesures</summary>
+    <Summary>Services et mesures</Summary>
     <dl>
       <div><dt>API · NestJS</dt><dd>Authentifie l’espace et sert ses preuves et ses mesures.</dd></div>
       <div><dt>PostgreSQL · SpendBucket</dt><dd>Conserve les réservations et les coûts réglés, en micro-euros.</dd></div>

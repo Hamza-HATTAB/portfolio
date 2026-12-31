@@ -1,7 +1,9 @@
 "use client"
 
+import { Summary } from "@/components/workbench/form-controls"
 import Link from "next/link"
 import { useApiResource } from "@/hooks/use-api-resource"
+import { formatOperatorName } from "@/lib/presentation-fr"
 import { formatDate } from "@/lib/api"
 import { ResourceState } from "../workbench/controls"
 import { labelStates, type Affected, type Revision, type RevisionDetail } from "./types"
@@ -16,8 +18,8 @@ export function RevisionTimeline({ revision, scanPath, base, timeZone, menu }: {
     <ol className="revision-timeline">
       {timeline.data?.map(item => <li key={item.id}>
         <details className="work-details">
-          <summary>Révision {item.number} · {labelStates[item.status] ?? item.status}</summary>
-          <p>{formatDate(item.signedAt ?? item.createdAt, timeZone, true)}{item.signer && ` · ${item.signer.displayName}`}</p>
+          <Summary>Révision {item.number} · {labelStates[item.status] ?? item.status}</Summary>
+          <p>{formatDate(item.signedAt ?? item.createdAt, timeZone, true)}{item.signer && ` · ${formatOperatorName(item.signer.displayName)}`}</p>
           {item.reason && <p>{item.reason}</p>}
           {item.evidence.map(evidence => <blockquote key={evidence.id}><mark>{evidence.originalQuote}</mark></blockquote>)}
         </details>

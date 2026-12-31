@@ -1,6 +1,8 @@
 "use client"
 
+import { Select } from "@/components/workbench/form-controls"
 import { useCallback } from "react"
+import { formatErrorCode } from "@/lib/presentation-fr"
 import Link from "next/link"
 import { useApiResource } from "@/hooks/use-api-resource"
 import { OperationTimeline } from "../workbench/operation-timeline"
@@ -39,22 +41,22 @@ export function ScanWorkbench({ wid, sid }: { wid: string; sid: string }) {
         {active && <button type="button" onClick={refresh}>Actualiser</button>}
         {!!run.pages?.length && <button type="button" disabled={action.pending} onClick={() => void action.run(() => downloadApiFile(`${path}/report.md`, "analyse-georadar.md"))}>Rapport Markdown</button>}
       </div>
-      <OperationTimeline key={path} path={path} active={active} refresh={refresh} />
+      <OperationTimeline key={path} wid={wid} path={path} hasOperationEvents={run.hasOperationEvents} active={active} refresh={refresh} />
       <ActionError error={action.error} />
-      {run.failureCode && <p className="notice sampled">{run.failureCode}</p>}
+      {run.failureCode && <p className="notice sampled">{formatErrorCode(run.failureCode)}</p>}
       <div className={`split-work ${sample || page ? "has-inspector" : ""}`}>
         <div className="work-content">
           <Cohort metric={run.metrics?.find(item => item.brandId === brandId)} />
           {!run.metrics?.some(item => item.successful) && <p>Aucune réponse exploitable</p>}
           <section className="ruled-section"><h2>Réponses échantillonnées</h2>
             <div className="toolbar">
-              {!!brands.length && <label>Marque comparée <select value={brandId} onChange={event => selection.set({ marque: event.target.value })}>
+              {!!brands.length && <label>Marque comparée <Select value={brandId} onChange={event => selection.set({ marque: event.target.value })}>
                 {brands.map(brand => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
-              </select></label>}
-              <label>État de la réponse <select value={status ?? ""} onChange={event => selection.set({ etat: event.target.value, reponse: null, citation: null })}>
+              </Select></label>}
+              <label>État de la réponse <Select value={status ?? ""} onChange={event => selection.set({ etat: event.target.value, reponse: null, citation: null })}>
                 <option value="">Tous les états</option>
                 {Array.from(new Set(samples.data?.map(item => item.status))).map(value => <option key={value} value={value}>{sampleLabels[value] ?? value}</option>)}
-              </select></label>
+              </Select></label>
             </div>
             <ResourceState resource={samples} />
             {rows?.map(item => <button className="record-row" type="button" aria-pressed={sample?.id === item.id} key={item.id} onClick={() => selection.set({ reponse: item.id, citation: null, page: null, operation: null })}>
@@ -68,7 +70,7 @@ export function ScanWorkbench({ wid, sid }: { wid: string; sid: string }) {
             {!run.pages?.length && <p>Aucune page enregistrée.</p>}
           </section>
         </div>
-        {(sample || page) && <Inspector title={sample ? "Réponse et citations" : "Correctif et extraits"}
+        {(sample || page) && <Inspector revealKey={sample?.id ?? page?.id} title={sample ? "Réponse et citations" : "Correctif et extraits"}
           close={() => selection.set({ reponse: null, citation: null, page: null, operation: null })}>
           {sample && <SampleInspector sample={sample} brandId={brandId} citationId={selection.get("citation")} selectCitation={id => selection.set({ citation: id })}
             openPatch={url => {

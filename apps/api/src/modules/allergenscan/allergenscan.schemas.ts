@@ -100,7 +100,8 @@ export const dishRevisionSchema = z.object({
 }).strict().refine(({ ingredients }) => new Set(ingredients.map(({ labelRevisionId }) => labelRevisionId)).size === ingredients.length,
   'Each labelRevisionId must be unique');
 
-export const matrixExportSchema = z.object({ asOf: timestamp.optional(), category: text(120).optional() }).strict();
-export const matrixQuerySchema = matrixExportSchema.extend({ cursor: text(1000).optional() });
+const matrixSnapshotSchema = z.object({ asOf: timestamp.optional(), category: text(120).optional() }).strict();
+export const matrixExportSchema = matrixSnapshotSchema.extend({ locale: z.literal('fr').optional() });
+export const matrixQuerySchema = matrixSnapshotSchema.extend({ cursor: text(1000).optional() });
 
 export const dishEvidenceQuerySchema = z.object({ category: z.enum(EU_ALLERGEN_CATEGORIES) }).strict();

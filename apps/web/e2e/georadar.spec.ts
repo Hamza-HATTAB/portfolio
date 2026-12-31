@@ -122,7 +122,7 @@ test("opens a workspace, follows trend evidence, and exports a grounded patch", 
 
   await page.getByRole("button", { name: source, exact: true }).press("Enter")
   const patchPanel = inspector(page, "Correctif et extraits")
-  await patchPanel.getByRole("button", { name: "replace /@graph/0/name" }).press("Enter")
+  await patchPanel.getByRole("button", { name: "Remplacer /@graph/0/name" }).press("Enter")
   await expect(patchPanel.locator("mark")).toHaveText(sourcePage.facts.h1)
   await expect(patchPanel.getByText(/− "Réparation de vélos"/)).toBeVisible()
   const [download] = await Promise.all([

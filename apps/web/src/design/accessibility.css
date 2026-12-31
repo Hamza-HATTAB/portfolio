@@ -1,0 +1,25 @@
+button:disabled {
+  cursor: default;
+  opacity: 1;
+  color: var(--disabled-ink);
+  background: var(--disabled-surface);
+  border-color: var(--disabled-line);
+  box-shadow: none;
+}
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+main:focus { outline: none; }
+.project-photo-button:focus-visible { outline-offset: -3px; }
+.matrix-cell:focus-visible { outline-offset: -3px; }
+.photo-region:focus-visible {
+  z-index: 2;
+  outline-color: #fff;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 5px #152720, 0 0 0 1px #152720, var(--region-mask);
+}
+
+@media (forced-colors: active) {
+  :focus-visible, .photo-region:focus-visible { outline-color: Highlight; }
+  .select-control select { appearance: auto; padding-inline-end: 0.85rem; }
+  .select-chevron { display: none; }
+  button:disabled { color: GrayText; background: ButtonFace; border-color: GrayText; }
+}

@@ -50,12 +50,14 @@ export class ShelfReviewService {
       include: {
         bay: { include: { store: true } },
         observations: { orderBy: { ordinal: 'asc' } },
+        operationEvents: { take: 1, select: { seq: true } },
         findings: { orderBy: [{ observation: { ordinal: 'asc' } }, { issue: 'asc' }, { id: 'asc' }] },
         tasks: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
       },
     });
     if (!audit) throw new NotFoundException('Shelf audit was not found');
-    return audit;
+    const { operationEvents, ...detail } = audit;
+    return { ...detail, hasOperationEvents: operationEvents.length > 0 };
   }
 
   async extractionStatus(workspaceId: string, id: string) {

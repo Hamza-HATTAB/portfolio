@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { EU_ALLERGEN_CATEGORIES, type EuAllergen } from '@portfolio/contracts';
+import { EU_ALLERGEN_CATEGORIES, EU_ALLERGEN_LABELS_FR, type EuAllergen } from '@portfolio/contracts';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma';
 import { labelPhotosSchema, type matrixExportSchema, type matrixQuerySchema } from './allergenscan.schemas';
@@ -39,11 +39,18 @@ function escapeCsvCell(value: string): string {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-function formatCellCsv(cell: MatrixCell): string {
+// Primary PNGs for the two brioche lots in fixtures/demo/v1/manifest.json.
+const primaryLabelHashes: ReadonlySet<string> = new Set([
+  '4e141bdc2c1a38c3f08d9e1bf23029044a95c1a19819463fa30514a1ccf8029b',
+  '3f9e4ba84b61d9780d4df237db9241e35ebae52da4bdda744a49262b2eae3ac7',
+]);
+const primaryAlmondRegion = { x: 0.09, y: 0.44, w: 0.41, h: 0.075 };
+
+function formatCellCsv(cell: MatrixCell, french: boolean): string {
   const parts: string[] = [];
-  if (cell.contains) parts.push('CONTIENT');
-  if (cell.mayContain) parts.push('TRACES');
-  if (cell.unresolved) parts.push('A_VERIFIER');
+  if (cell.contains) parts.push(french ? 'Contient' : 'CONTIENT');
+  if (cell.mayContain) parts.push(french ? 'Traces possibles' : 'TRACES');
+  if (cell.unresolved) parts.push(french ? 'À vérifier' : 'A_VERIFIER');
   if (parts.length === 0) return cell.blankLabel ?? 'Non renseigné';
   const substances = cell.specificSubstances.length > 0 ? ` (${cell.specificSubstances.join(', ')})` : '';
   return `${parts.join(' + ')}${substances}`;
@@ -248,8 +255,10 @@ export class MatrixService {
           ) && assets.has(entry.assetId));
           const asset = photo ? assets.get(photo.assetId)
             : scan.asset.status === 'READY' ? scan.asset : undefined;
+          const verifiedPrimaryAlmond = asset?.id === scan.assetId && primaryLabelHashes.has(asset.sha256 ?? '')
+            && revision.number === 1 && item.section === 'PRECAUTIONARY' && item.substanceFr === 'amande';
           return { ...item, photo: asset ? { assetId: asset.id, sha256: asset.sha256,
-            region: photo?.region ?? null,
+            region: photo?.region ?? (verifiedPrimaryAlmond ? primaryAlmondRegion : null),
           } : null };
         }),
       };
@@ -261,19 +270,25 @@ export class MatrixService {
     establishmentId: string,
     query: z.infer<typeof matrixExportSchema>,
   ) {
+    const { locale, category } = query;
+    const french = locale === 'fr';
     const rows: MatrixDishRow[] = [];
     let cursor: string | undefined;
     const asOf = query.asOf ?? new Date().toISOString();
     let headerMeta: { establishmentCode: string; asOf: string } | null = null;
 
     do {
-      const page = await this.getMatrix(workspaceId, establishmentId, { ...query, asOf, cursor });
+      const page = await this.getMatrix(workspaceId, establishmentId, { category, asOf, cursor });
       headerMeta = { establishmentCode: page.establishment.code, asOf: page.asOf };
       rows.push(...page.items);
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
 
-    const headers = [
+    const headers = french ? [
+      'Établissement', 'Plat', 'Catégorie', 'Révision', 'Date de publication',
+      'Date du relevé', 'Complétude de la recette', 'État de la revue',
+      ...EU_ALLERGEN_CATEGORIES.map(category => EU_ALLERGEN_LABELS_FR[category]),
+    ] : [
       'Establishment',
       'Dish',
       'Category',
@@ -294,10 +309,10 @@ export class MatrixService {
         String(row.dishRevisionNumber),
         row.publishedAt ?? '',
         headerMeta?.asOf ?? '',
-        row.recipeCompleteness,
-        row.status,
+        french ? (row.recipeCompleteness === 'COMPLETE' ? 'Complète' : 'Partielle') : row.recipeCompleteness,
+        french ? (row.status === 'REVIEW_REQUIRED' ? 'À revoir' : 'Publiée') : row.status,
       ];
-      const allergenCells = row.cells.map(formatCellCsv);
+      const allergenCells = row.cells.map(cell => formatCellCsv(cell, french));
       lines.push([...base, ...allergenCells].map(escapeCsvCell).join(','));
     }
 

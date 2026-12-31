@@ -1,5 +1,7 @@
 "use client"
 
+import { notifyOperationChange } from "@/lib/operation-telemetry"
+import { Select } from "@/components/workbench/form-controls"
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { apiRequest, jsonRequest, workspaceApi } from "@/lib/api"
@@ -56,6 +58,7 @@ export function BayCapture({ wid, bid }: { wid: string; bid: string }) {
       const { assetId } = capture
       const audit = await apiRequest<{ id: string }>(`${workspaceApi(wid)}/rayon/bays/${bid}/audits`,
         jsonRequest("POST", { assetId, capturedAt: instant, coverage }, { "Idempotency-Key": key }))
+      notifyOperationChange(wid)
       router.push(`/rayonpulse/w/${wid}/audits/${audit.id}`)
     })
   }
@@ -71,9 +74,9 @@ export function BayCapture({ wid, bid }: { wid: string; bid: string }) {
       <label>Date et heure de capture (heure locale)
         <input type="datetime-local" value={capturedAt} required onChange={event => setCapturedAt(event.target.value)} disabled={action.pending} />
       </label>
-      <label>Couverture <select value={coverage} onChange={event => setCoverage(event.target.value)} disabled={action.pending}>
+      <label>Couverture <Select value={coverage} onChange={event => setCoverage(event.target.value)} disabled={action.pending}>
         <option value="PARTIAL">Vue partielle</option><option value="FULL_BAY">Baie entière</option>
-      </select></label>
+      </Select></label>
       <button className="primary" disabled={!file || action.pending}>{action.pending ? "Envoi en cours…" : "Lancer l’audit"}</button>
       <ActionError error={action.error} />
     </form>

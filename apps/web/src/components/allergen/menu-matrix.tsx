@@ -1,9 +1,11 @@
 "use client"
 
+import { Summary } from "@/components/workbench/form-controls"
 import { EU_ALLERGEN_LABELS_FR } from "@portfolio/contracts"
 import { AlertCircle, Check, Eye } from "lucide-react"
 import Link from "next/link"
 import { useRef, useState, type KeyboardEvent } from "react"
+import { formatOperatorName, sourceLabelsFr } from "@/lib/presentation-fr"
 import { useApiResource } from "@/hooks/use-api-resource"
 import { downloadApiFile, formatDate, queryString, workspaceApi } from "@/lib/api"
 import { ActionError, Inspector, ResourceState, Status, Title, useAction, useSelection } from "../workbench/controls"
@@ -75,47 +77,54 @@ export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
     <div className="toolbar matrix-tools">
       <button type="button" aria-pressed={audience === "interne"} onClick={() => selection.set({ vue: null })}>Vue interne</button>
       <button type="button" aria-pressed={audience === "salle"} onClick={() => selection.set({ vue: "salle", plat: null, allergene: null, modifier: null })}>Vue salle</button>
-      <button type="button" disabled={!data || action.pending} onClick={() => void action.run(() =>
-        downloadApiFile(`${path}/export.csv${queryString({ asOf: asOf ?? data?.asOf, category })}`, "matrice-allergenes.csv")
-      )}>Exporter CSV</button>
+      {audience === "interne" && <button type="button" disabled={!data || action.pending} onClick={() => void action.run(() =>
+        downloadApiFile(`${path}/export.csv${queryString({ asOf: asOf ?? data?.asOf, category, locale: "fr" })}`, "matrice-allergenes.csv")
+      )}>Exporter CSV</button>}
       {audience === "interne" && !asOf && session?.capabilities.manage && !!rows.length && <button className="primary" type="button" onClick={() => selection.set({ modifier: "nouveau", plat: null, allergene: null })}>Ajouter un plat</button>}
     </div>
-    <form className="toolbar" key={`${asOf}:${category}`} onSubmit={event => {
+    <form className="toolbar" key={`${asOf}:${category}:${audience}`} onSubmit={event => {
       event.preventDefault()
       const form = new FormData(event.currentTarget)
-      const date = String(form.get("snapshot"))
-      selection.set({ asOf: date ? new Date(`${date}Z`).toISOString() : null, categorie: String(form.get("category")).trim(), curseur: null, plat: null, allergene: null, modifier: null })
+      const date = audience === "interne" ? String(form.get("snapshot") ?? "") : ""
+      selection.set({ ...(audience === "interne" ? { asOf: date ? new Date(`${date}Z`).toISOString() : null } : {}), categorie: String(form.get("category") ?? "").trim(), curseur: null, plat: null, allergene: null, modifier: null })
     }}>
-      <label>Date du relevé (UTC) <input name="snapshot" type="datetime-local" defaultValue={asOf?.slice(0, 16)} /></label>
-      <label>Catégorie <input name="category" defaultValue={category} maxLength={120} /></label>
+      {audience === "interne" && <label>Date du relevé (UTC) <input name="snapshot" type="datetime-local" defaultValue={asOf?.slice(0, 16)} /></label>}
+      <label>Catégorie <input name="category" placeholder="Ex. : Dessert" defaultValue={category} maxLength={120} /></label>
       <button>Afficher le relevé</button>
       {asOf && <button type="button" onClick={() => selection.set({ asOf: null, curseur: null, plat: null, allergene: null, comparer: null })}>Revenir au menu actuel</button>}
       {asOf && audience === "interne" && <button type="button" aria-pressed={compare} onClick={() => selection.set({ comparer: compare ? null : "actuel" })}>Comparer au menu actuel</button>}
     </form>
     <ResourceState resource={resource} /><ActionError error={action.error} />
     {data && <>
-      <KpiStrip label="Indicateurs du relevé affiché" metrics={[
+      {audience === "interne" ? <KpiStrip label="Indicateurs du relevé affiché" metrics={[
         { label: "Plats sur cette page", value: rows.length },
-        { label: "Catégories", value: data.categories.length },
+        { label: "Allergènes suivis", value: data.categories.length },
         { label: "Plats à revoir", value: rows.filter(dish => dish.status === "REVIEW_REQUIRED").length },
-      ]} />
-      <p className="matrix-date">Relevé du {formatDate(data.asOf, data.establishment.timeZone, true)} · {data.establishment.timeZone}</p>
+      ]} /> : <KpiStrip label="Carte allergènes" metrics={[
+        { label: "Plats affichés", value: rows.length },
+        { label: "Allergènes suivis", value: data.categories.length },
+      ]} />}
+      <p className="matrix-date">{audience === "salle"
+        ? `Carte mise à jour le ${formatDate(data.asOf, data.establishment.timeZone)}`
+        : `Relevé du ${formatDate(data.asOf, data.establishment.timeZone, true)} · ${data.establishment.timeZone}`}</p>
       {compare && audience === "interne" && <>
         <ResourceState resource={current} />
         {current.data && <HistoricalComparison historical={data} current={current.data} />}
       </>}
-      {audience === "interne" && !!rows.length && <ul className="matrix-legend" aria-label="Légende des états">
+      {!!rows.length && <ul className="matrix-legend" aria-label="Légende des états">
         <li><Check size={15} aria-hidden /> Contient</li><li><Eye size={15} aria-hidden /> Traces possibles</li>
-        <li><AlertCircle size={15} aria-hidden /> À vérifier</li><li>Aucune déclaration relevée</li>
+        {audience === "interne" && <li><AlertCircle size={15} aria-hidden /> À vérifier</li>}
+        <li>{audience === "salle" ? "Absence d’allergène déclaré" : "Aucune déclaration relevée"}</li>
       </ul>}
-      <div className="split-work has-inspector">
+      <div className={`split-work ${audience === "interne" && selectedDish && selectedCell ? "has-inspector" : ""}`}>
         <div className="work-content">
           {!!rows.length && <div className="table-scroll menu-scroll">
             <table className="menu-table" data-audience={audience}>
               <caption className="sr-only">Allergènes déclarés par plat</caption>
               <thead><tr><th scope="col" className="dish-column">Plat</th>{data.categories.map(value => <th key={value} scope="col" data-category={value}>{EU_ALLERGEN_LABELS_FR[value]}</th>)}</tr></thead>
               <tbody>{rows.map((dish, row) => <tr key={dish.dishId}>
-                <th scope="row" className="dish-column"><strong>{dish.dishName}</strong><small>{dish.dishCategory} · r{dish.dishRevisionNumber}{dish.evidenceSources?.includes("REPLAY") && " · Rejeu"}</small>
+                <th scope="row" className="dish-column"><strong>{dish.dishName}</strong>
+                  <small>{audience === "salle" ? dish.dishCategory : `${dish.dishCategory} · r${dish.dishRevisionNumber}${dish.evidenceSources?.includes("REPLAY") ? " · Rejeu" : ""}`}</small>
                   {audience === "interne" && <><Status tone={dish.status === "REVIEW_REQUIRED" ? "warning" : "ok"}>{labelStates[dish.status] ?? dish.status}</Status>
                     {!asOf && session?.capabilities.sign && <button type="button" className="edit-dish" aria-label={`Modifier ${dish.dishName}`} onClick={() => selection.set({ modifier: dish.dishId, plat: null, allergene: null })}>Modifier</button>}</>}
                 </th>
@@ -136,13 +145,13 @@ export function MenuMatrix({ wid, eid }: { wid: string; eid: string }) {
           </div>}
           {!rows.length && <EmptyState action={audience === "interne" && !asOf && session?.capabilities.manage
             ? <button className="primary" type="button" onClick={() => selection.set({ modifier: "nouveau" })}>Ajouter un plat</button> : undefined}
-            href={`/allergenscan/w/${wid}/establishments/${eid}/deliveries`}>Aucune recette publiée sur cette page du relevé.</EmptyState>}
+            href="/espaces">Aucune recette publiée sur cette page du relevé.</EmptyState>}
           <div className="toolbar">
             {cursor && <button type="button" onClick={() => selection.set({ curseur: null, plat: null, allergene: null })}>Première page</button>}
             {data.nextCursor && <button type="button" onClick={() => selection.set({ curseur: data.nextCursor, asOf: asOf ?? data.asOf, plat: null, allergene: null })}>Page suivante</button>}
           </div>
         </div>
-        {audience === "interne" && selectedDish && selectedCell && <Inspector title={`${selectedDish.dishName} · ${EU_ALLERGEN_LABELS_FR[selectedCell.category]}`}
+        {audience === "interne" && selectedDish && selectedCell && <Inspector revealKey={selectedDish.dishRevisionId + selectedCell.category} title={`${selectedDish.dishName} · ${EU_ALLERGEN_LABELS_FR[selectedCell.category]}`}
             close={() => selection.set({ plat: null, allergene: null })}>
             <CellEvidence key={`${selectedDish.dishRevisionId}:${selectedCell.category}`} cell={selectedCell} revisionId={selectedDish.dishRevisionId} base={base} wid={wid} eid={eid} />
           </Inspector>}
@@ -200,15 +209,15 @@ function CellEvidence({ cell, revisionId, base, eid, wid }: {
     {matches.map(({ revision, scanId, deliveryLine, evidence, source }) => <section key={revision.id} className="evidence-stack">
       <p>{deliveryLine.delivery.supplier.name} · {deliveryLine.supplierProduct.name} · Lot {deliveryLine.lotCode}</p>
       <p>Révision {revision.number} · Livraison {deliveryLine.delivery.deliveryRef}
-        {revision.signer && ` · ${revision.signer.displayName}`}
+        {revision.signer && ` · ${formatOperatorName(revision.signer.displayName)}`}
         {revision.signedAt && ` · ${formatDate(revision.signedAt, deliveryLine.delivery.establishment.timeZone, true)}`}
-        {source === "REPLAY" && " · Démonstration"}</p>
+        {(source === "REPLAY" || source === "LIVE") && ` · ${sourceLabelsFr[source]}`}</p>
       {evidence.map(item => <div key={item.id}>
         <h3>{sections[item.section as keyof typeof sections]}</h3>
         <blockquote><mark>{item.originalQuote}</mark></blockquote>
-        {item.photo && <details className="work-details"><summary>Photographie source</summary>
+        {item.photo && <details className="work-details"><Summary>Photographie source</Summary>
           <PhotoInspector src={`${workspaceApi(wid)}/assets/${encodeURIComponent(item.photo.assetId)}/view`}
-            alt={`Étiquette du lot ${deliveryLine.lotCode}`}
+            alt={`Étiquette du lot ${deliveryLine.lotCode}`} allowLightbox
             selected={item.photo.region ? { id: item.id, ordinal: 0, rawText: item.originalQuote, box: item.photo.region } : undefined} />
           {item.photo.sha256 && <p>SHA-256 <code>{item.photo.sha256}</code></p>}
         </details>}

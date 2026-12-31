@@ -2,7 +2,7 @@ import Link from "next/link"
 import { AllergenPublicExample } from "@/components/allergen/public-example"
 
 export default function Page() {
-  return <main id="main-content" tabIndex={-1} className="product-public allergen-public">
+  return <div className="product-public allergen-public">
     <header className="public-heading">
       <p className="eyebrow">AllergenScan FR</p>
       <h1>Chaque allergène remonte à une étiquette.</h1>
@@ -10,5 +10,5 @@ export default function Page() {
       <Link className="button primary" href="/espaces?produit=allergenscan">Ouvrir AllergenScan</Link>
     </header>
     <AllergenPublicExample />
-  </main>
+  </div>
 }

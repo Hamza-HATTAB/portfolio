@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { expect, test } from "@playwright/test"
-import { EU_ALLERGEN_CATEGORIES } from "@portfolio/contracts"
+import { EU_ALLERGEN_CATEGORIES, EU_ALLERGEN_LABELS_FR } from "@portfolio/contracts"
 import type { Affected, Cell, Establishment, Evidence, Matrix, Revision, Scan } from "../src/components/allergen/types"
 import { api, expectFocusRing, expectNoPageOverflow, inspector, json, mockApi, time, workspaceId } from "./workspace-fixture"
 
@@ -68,12 +68,13 @@ test("moves across all 14 allergens, traces the French wording, and exports a hi
     },
     [`GET ${matrix}/export.csv`]: (route, url) => {
       expect(url.searchParams.get("asOf")).toBe(past)
+      expect(url.searchParams.get("locale")).toBe("fr")
       return route.fulfill({
         contentType: "text/csv",
         body: [
-          ["Establishment", "Dish", "Category", "DishRevision", "PublishedAt", "SnapshotAsOf", "RecipeCompleteness", "ReviewStatus", ...EU_ALLERGEN_CATEGORIES],
-          [establishment.code, dish.dishName, dish.dishCategory, "1", past, past, "COMPLETE", "PUBLISHED",
-            ...dish.cells.map(cell => cell.contains ? "CONTIENT" : cell.mayContain ? "TRACES" : cell.blankLabel)],
+          ["Établissement", "Plat", "Catégorie", "Révision", "Date de publication", "Date du relevé", "Complétude de la recette", "État de la revue", ...EU_ALLERGEN_CATEGORIES.map(key => EU_ALLERGEN_LABELS_FR[key])],
+          [establishment.code, dish.dishName, dish.dishCategory, "1", past, past, "Complète", "Publiée",
+            ...dish.cells.map(cell => cell.contains ? "Contient" : cell.mayContain ? "Traces possibles" : "Aucune déclaration relevée")],
         ].map(row => row.map(value => `"${value ?? ""}"`).join(",")).join("\r\n") + "\r\n",
       })
     },
@@ -141,7 +142,7 @@ test("moves across all 14 allergens, traces the French wording, and exports a hi
   expect(download.suggestedFilename()).toBe("matrice-allergenes.csv")
   const csv = await readFile(await download.path(), "utf8")
   expect(csv).toContain(`"Brioche au beurre","Dessert","1","${past}","${past}"`)
-  expect(csv.split("\r\n")[0].split(",").slice(8)).toEqual(EU_ALLERGEN_CATEGORIES.map(key => `"${key}"`))
+  expect(csv.split("\r\n")[0].split(",").slice(8)).toEqual(EU_ALLERGEN_CATEGORIES.map(key => `"${EU_ALLERGEN_LABELS_FR[key]}"`))
   expect(unhandled).toEqual([])
 })
 

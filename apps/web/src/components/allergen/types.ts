@@ -26,7 +26,7 @@ export type Scan = {
   dateWording?: string; createdAt: string; revisions?: Pick<Revision, "id" | "number" | "status" | "version">[]
 }
 export type RevisionDetail = Revision & { signer?: { displayName: string }; evidence: Evidence[] }
-export type ScanDetail = { scan: Scan; currentRevision: Revision | null; evidence: Evidence[]; activeSignedRevisionId?: string }
+export type ScanDetail = { scan: Scan; currentRevision: Revision | null; evidence: Evidence[]; activeSignedRevisionId?: string; hasOperationEvents?: boolean }
 export type List<T> = { items: T[]; nextCursor: string | null }
 export type Cell = {
   category: EuAllergen; contains: boolean; mayContain: boolean; unresolved: boolean; blankLabel: string | null

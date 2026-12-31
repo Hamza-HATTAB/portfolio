@@ -13,7 +13,7 @@ const photo = "/fixtures/bay-a04.png"
 export function RayonPublicExample() {
   const [selected, setSelected] = useState(false)
   return <section className="shelf-example" aria-labelledby="rayon-example">
-    <figure><PhotoInspector alt="Baie A04 de l’épicerie fictive Lyon Presqu’île" src={photo} observations={[tag]} selected={selected ? tag : undefined} onSelect={() => setSelected(true)} />
+    <figure><PhotoInspector alt="Baie A04 de l’épicerie fictive Lyon Presqu’île" src={photo} observations={[tag]} selected={selected ? tag : undefined} onSelect={() => setSelected(value => !value)} />
       <figcaption>Image synthétique · Baie A04</figcaption>
     </figure>
     <div className="shelf-example-copy">

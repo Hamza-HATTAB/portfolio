@@ -18,9 +18,12 @@ test("shows measured telemetry and starts a replay with its committed timeline",
     spendBucket: { period: "2026-10", reservedMicroEur: "250", settledMicroEur: "500" },
     recentOperations: [{ operationId: "old", seq: 3, product: "geo", source: "REPLAY", type: "completed", createdAt: time }],
   }
-  const { unhandled } = await mockApi(page, {
-    [`GET ${demo}/overview/telemetry`]: json(telemetry),
-    [`GET ${demo}/overview/spend`]: json({ buckets: [] }),
+  const { calls, unhandled } = await mockApi(page, {
+    [`GET ${demo}/overview/telemetry`]: async route => {
+      expect(session).toBe(true)
+      await route.fulfill({ json: telemetry })
+    },
+    [`GET ${demo}/overview/spend`]: json({ product: "geo", buckets: [] }),
     [`GET ${demo}/me`]: json({
       workspaceId: "legacy-demo", workspaceName: "Démonstration locale", role: "MANAGER", userId: "demo", demo: true,
       capabilities: { manage: true, operate: true, review: true, sign: true, replay: true },
@@ -53,10 +56,14 @@ test("shows measured telemetry and starts a replay with its committed timeline",
 
   await page.goto("/")
   const architecture = page.getByRole("region", { name: "Télémétrie de l’architecture" })
-  await expect(architecture.getByText("Actif", { exact: true })).toBeVisible()
-  await expect(architecture.getByText("500 µ€", { exact: true })).toBeVisible()
-  await expect(architecture.getByText("REPLAY", { exact: true })).toBeVisible()
-  await expect(architecture.getByText("LIVE", { exact: true })).toHaveCount(0)
+  await expect(architecture.getByText("Aperçu de l’architecture", { exact: true })).toBeVisible()
+  expect(calls).not.toContain(`GET ${demo}/overview/telemetry`)
+  await architecture.getByRole("button", { name: "Activer les mesures de démonstration" }).click()
+  await expect(architecture.getByText("actif", { exact: true })).toBeVisible()
+  await expect(architecture.getByText("Événements à transmettre", { exact: true })).toBeVisible()
+  await expect(architecture.getByText("< 0,01 €", { exact: true })).toBeVisible()
+  await expect(architecture.locator('[data-source="REPLAY"]')).toHaveText("Démonstration")
+  await expect(architecture.locator('[data-source="LIVE"]')).toHaveCount(0)
   await expectNoPageOverflow(page)
 
   await page.getByRole("link", { name: "Explorer la démonstration" }).click()
@@ -65,8 +72,8 @@ test("shows measured telemetry and starts a replay with its committed timeline",
   await expect(page.getByText("Analyse terminée", { exact: true })).toBeVisible()
   const timeline = page.getByRole("list", { name: "Étapes enregistrées" })
   await expect(timeline.getByRole("listitem")).toHaveCount(3)
-  await expect(timeline.getByText("Prise en charge par le worker")).toBeVisible()
-  await expect(page.getByText("LIVE", { exact: true })).toHaveCount(0)
+  await expect(timeline.getByText("Prise en charge par le service de traitement")).toBeVisible()
+  await expect(page.locator('[data-source="LIVE"]')).toHaveCount(0)
   await expectNoPageOverflow(page)
   expect(outsideRequests).toEqual([])
   expect(unhandled).toEqual([])

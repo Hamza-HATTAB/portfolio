@@ -1,7 +1,7 @@
 import Link from "next/link"
 
 export default function Page() {
-  return <main id="main-content" tabIndex={-1} className="product-public geo-public">
+  return <div className="product-public geo-public">
     <header className="public-heading">
       <p className="eyebrow">GeoRadar FR</p>
       <h1>De la mention à la source.</h1>
@@ -18,5 +18,5 @@ export default function Page() {
         </a></div>
       </div>
     </section>
-  </main>
+  </div>
 }

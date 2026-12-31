@@ -1,6 +1,5 @@
 .portfolio {
   padding-block-start: clamp(2.5rem, 5vw, 4.5rem);
-  background: radial-gradient(ellipse 75% 42% at 50% -6%, rgb(155 174 255 / 0.14), transparent 70%);
 }
 .portfolio-hero {
   display: grid;
@@ -9,15 +8,7 @@
   align-items: center;
 }
 .portfolio-intro { max-width: 44rem; }
-.portfolio-intro .eyebrow {
-  padding: 0.3rem 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
-  font-size: 0.8125rem;
-  color: var(--ink);
-  box-shadow: var(--edge-highlight);
-}
+.portfolio-intro .eyebrow { font-size: 0.8125rem; }
 .portfolio-intro h1 {
   max-inline-size: 16ch;
   font-size: clamp(2.5rem, 5.2vw, 4.35rem);
@@ -33,46 +24,19 @@
 }
 .quiet-action:hover { border-color: var(--control-line); background: var(--raised); }
 
-.hero-showcase {
-  display: grid;
-  gap: 0.75rem;
-  padding: 1.25rem;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 95%, #9baeff 5%), var(--surface));
-  box-shadow: var(--edge-highlight), 0 24px 60px rgb(0 0 0 / 0.45);
-}
-.hero-showcase-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.75rem;
-  padding-block-end: 0.75rem;
-  border-block-end: 1px solid var(--line);
-  font: 500 0.75rem/1rem var(--data);
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-.hero-showcase-list { display: grid; gap: 0.65rem; }
+.hero-showcase { min-inline-size: 0; }
+.hero-showcase-list { border-block-start: 1px solid var(--line); }
 .hero-showcase-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
-  padding: 0.85rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--input);
+  padding: 1rem var(--step-2);
+  border-block-end: 1px solid var(--line);
   text-decoration: none;
   color: var(--ink);
-  transition: border-color 150ms ease, background-color 150ms ease, transform 150ms ease;
 }
-.hero-showcase-item:hover {
-  border-color: var(--control-line);
-  background: var(--raised);
-  transform: translateY(-1px);
-}
+.hero-showcase-item:hover { background: var(--surface); }
 .hero-showcase-item strong { display: block; font-size: 0.95rem; font-weight: 600; }
 .hero-showcase-item small { display: block; color: var(--muted); font-size: 0.8125rem; margin-block-start: 0.15rem; }
 .hero-showcase-metric {
@@ -233,12 +197,7 @@
   box-shadow: var(--edge-highlight);
 }
 .entry-pipeline ol { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
-.entry-pipeline li {
-  padding: 0.85rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--input);
-}
+.entry-pipeline li { padding-block-start: 0.85rem; border-block-start: 1px solid var(--line); }
 .entry-pipeline li strong { display: block; font-size: 0.9375rem; }
 .entry-pipeline li span { display: block; color: var(--muted); font-size: 0.8125rem; margin-block-start: 0.2rem; }
 .entry .work-form { justify-items: stretch; margin: 0; }
@@ -254,3 +213,9 @@
   .architecture-strip .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .architecture-strip .kpi-strip > div:last-child { grid-column: 1 / -1; }
 }
+
+.workspace-entry { width: min(35rem, calc(100% - 2 * var(--gutter))); }
+.workspace-entry .work-form > :is(label, button) { inline-size: 100%; }
+.demo-launch-button { display: inline-grid; }
+.demo-launch-button > span { grid-area: 1 / 1; }
+.demo-launch-sizer { visibility: hidden; }

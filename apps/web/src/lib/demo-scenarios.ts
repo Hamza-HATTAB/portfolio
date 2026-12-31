@@ -1,4 +1,4 @@
-import type { Product } from "@/components/workbench/navigation"
+import type { Product } from "@/lib/products"
 
 export const demoWorkspace = "legacy-demo"
 export const scenarios = {

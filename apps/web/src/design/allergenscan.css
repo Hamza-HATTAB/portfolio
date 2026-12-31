@@ -1,4 +1,4 @@
-html:has(.allergenscan) {
+html:has(> body > [data-site-product="allergenscan"]) {
   --canvas: #f8f5ee;
   --surface: #fffefa;
   --raised: #f2ebe0;
@@ -48,6 +48,7 @@ html:has(.allergenscan) {
 }
 
 .allergenscan .receiving-ledger { background: var(--surface); padding: 0; }
+.allergenscan .ledger-empty { padding: var(--step-4); margin: 0; }
 .receiving-ledger .row-link {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto auto;
@@ -61,6 +62,7 @@ html:has(.allergenscan) {
 .menu-scroll {
   --dish-width: 12rem;
   --header-height: 4.5rem;
+  isolation: isolate;
   max-block-size: min(65dvh, 36rem);
   border: 1px solid var(--line);
   border-radius: var(--evidence-radius);
@@ -68,12 +70,12 @@ html:has(.allergenscan) {
   scroll-padding-block-start: var(--header-height);
   scroll-padding-inline: var(--dish-width) var(--step-1);
 }
-.menu-table { inline-size: max-content; min-inline-size: 100%; }
+.menu-table { inline-size: max-content; min-inline-size: 100%; isolation: isolate; }
 .menu-table th, .menu-table td { vertical-align: middle; }
 .menu-table thead th {
   position: sticky;
   inset-block-start: 0;
-  z-index: 2;
+  z-index: 3;
   block-size: var(--header-height);
   background: var(--raised);
 }
@@ -91,15 +93,16 @@ html:has(.allergenscan) {
 .menu-table .dish-column {
   position: sticky;
   inset-inline-start: 0;
-  z-index: 1;
+  z-index: 2;
   inline-size: var(--dish-width);
   min-inline-size: var(--dish-width);
   max-inline-size: var(--dish-width);
   background: var(--canvas);
   border-inline-end: 1px solid var(--line);
+  box-shadow: 6px 0 12px -6px rgb(41 37 31 / 0.16);
   overflow-wrap: anywhere;
 }
-.menu-table thead .dish-column { z-index: 3; background: var(--raised); }
+.menu-table thead .dish-column { z-index: 4; background: var(--raised); }
 .menu-table .dish-column > :is(small, .status) { display: flex; }
 .menu-table .edit-dish { margin-block-start: var(--step-1); }
 .menu-table td { padding: var(--step-1); }
@@ -146,4 +149,10 @@ html:has(.allergenscan) {
   .receiving-ledger .row-link { grid-template-columns: minmax(0, 1fr) auto; gap: var(--step-2); }
   .receiving-ledger .row-link > :not(svg) { grid-column: 1; }
   .receiving-ledger .row-link > svg { grid-area: 1 / 2; }
+}
+
+.allergen-example table { min-inline-size: max-content; }
+.allergen-example .matrix-state { white-space: nowrap; overflow-wrap: normal; }
+@media (width <= 767px) {
+  .allergen-example :is(th, td) { padding: var(--step-2); }
 }

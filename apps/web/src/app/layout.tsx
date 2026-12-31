@@ -1,6 +1,6 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
-import { SiteNav } from "@/components/site-nav"
+import { SiteHeader, SiteFooter } from "@/components/site-shell"
 import "./globals.css"
 
 export const metadata: Metadata = {
@@ -13,8 +13,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="fr">
       <body>
         <a href="#main-content" className="skip-link">Aller au contenu</a>
-        <Suspense><SiteNav /></Suspense>
-        {children}
+        <Suspense><SiteHeader /></Suspense>
+        <main id="main-content" tabIndex={-1}>{children}</main>
+        <Suspense><SiteFooter /></Suspense>
       </body>
     </html>
   )

@@ -1,5 +1,6 @@
 "use client"
 
+import { Summary } from "@/components/workbench/form-controls"
 import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { apiRequest, jsonRequest } from "@/lib/api"
@@ -18,10 +19,10 @@ function brandInput(form: FormData) {
 
 function BrandFields({ brand }: { brand?: Brand }) {
   return <>
-    <label>Nom <input name="name" required minLength={2} maxLength={120} defaultValue={brand?.name} /></label>
+    <label>Nom <input name="name" placeholder="Ex. : Maison Valmont" required minLength={2} maxLength={120} defaultValue={brand?.name} /></label>
     <label>Page d’accueil <input name="url" type="url" required defaultValue={brand?.homeUrl} placeholder="https://" /></label>
-    <label>Secteur <input name="vertical" maxLength={120} defaultValue={brand?.verticalFr} /></label>
-    <label>Alias, un par ligne <textarea name="aliases" defaultValue={brand?.aliases.join("\n")} /></label>
+    <label>Secteur <input name="vertical" placeholder="Ex. : Mobilier et décoration" maxLength={120} defaultValue={brand?.verticalFr} /></label>
+    <label>Alias, un par ligne <textarea name="aliases" placeholder="Ex. : Valmont Maison" defaultValue={brand?.aliases.join("\n")} /></label>
   </>
 }
 
@@ -33,7 +34,7 @@ export function BrandEditor({ path, brand, saved }: { path: string; brand?: Bran
       save={async form => saved(await apiRequest<Brand>(path, jsonRequest(brand ? "PATCH" : "POST", brandInput(form))))}>
       <BrandFields brand={brand} />
     </CreateDrawer>
-    {brand && <details className="brand-archive"><summary>Archivage</summary><button type="button" disabled={archive.pending} onClick={() => void archive.run(async () => {
+    {brand && <details className="brand-archive"><Summary>Archivage</Summary><button type="button" disabled={archive.pending} onClick={() => void archive.run(async () => {
       await apiRequest(path, jsonRequest("DELETE"))
       router.push("./")
     })}>Archiver {brand.name}</button><ActionError error={archive.error} /></details>}
@@ -65,7 +66,7 @@ export function CompetitorEditor({ path, collection, brand, brands, saved, regis
       <ActionError error={compare.error} />
     </form>}
     <details className="work-details" open={alternatives.length === 0 || undefined}>
-      <summary>Ajouter une marque concurrente</summary>
+      <Summary>Ajouter une marque concurrente</Summary>
       <form className="work-form" onSubmit={event => {
         const form = event.currentTarget
         create.submit(async fields => {

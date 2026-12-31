@@ -63,10 +63,12 @@ export class AllergenScanService {
 
   async getScan(workspaceId: string, id: string) {
     const result = await prisma.$transaction(async (tx) => {
-      const scan = await tx.allergenScan.findUnique({
-        where: { workspaceId, id }, include: { deliveryLine: { include: lineInclude } },
+      const record = await tx.allergenScan.findUnique({
+        where: { workspaceId, id },
+        include: { deliveryLine: { include: lineInclude }, operationEvents: { take: 1, select: { seq: true } } },
       });
-      if (!scan) throw new NotFoundException('Allergen scan was not found');
+      if (!record) throw new NotFoundException('Allergen scan was not found');
+      const { operationEvents, ...scan } = record;
       const revision = await tx.labelRevision.findFirst({
         where: { workspaceId, scanId: id }, orderBy: { number: 'desc' },
         include: { evidence: { orderBy: [{ sourceField: 'asc' }, { startOffset: 'asc' }, { id: 'asc' }] } },
@@ -77,7 +79,7 @@ export class AllergenScanService {
         })
         : revision;
       const { evidence = [], ...currentRevision } = revision ?? {};
-      return { scan, currentRevision: revision ? currentRevision : null, evidence, activeSignedRevisionId: activeSigned?.id ?? null };
+      return { scan, hasOperationEvents: operationEvents.length > 0, currentRevision: revision ? currentRevision : null, evidence, activeSignedRevisionId: activeSigned?.id ?? null };
     }, { isolationLevel: 'RepeatableRead' });
     return result;
   }

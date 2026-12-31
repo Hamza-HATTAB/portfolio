@@ -1,5 +1,7 @@
 "use client"
 
+import { Select, Summary } from "@/components/workbench/form-controls"
+import { formatErrorCode } from "@/lib/presentation-fr"
 import Link from "next/link"
 import { useState } from "react"
 import { EU_ALLERGEN_LABELS_FR } from "@portfolio/contracts"
@@ -68,14 +70,14 @@ export function SourceInspector({ wid, eid, id }: { wid: string; eid: string; id
       { label: "Révision", value: currentRevision ? `r${currentRevision.number}` : "—" },
       { label: "Signature", value: currentRevision?.status === "SIGNED" ? "Signée" : "En attente" },
     ]} />
-    <OperationTimeline key={path} path={path} active={active} refresh={detail.refresh} />
-    {scan.failureCode && <p className="notice">{scan.failureCode} · Reprenez une photo ou saisissez une transcription vérifiée.</p>}
+    <OperationTimeline key={path} wid={wid} path={path} hasOperationEvents={data.hasOperationEvents} active={active} refresh={detail.refresh} />
+    {scan.failureCode && <p className="notice">{formatErrorCode(scan.failureCode)} · Reprenez une photo ou saisissez une transcription vérifiée.</p>}
     <div className="label-work">
       <section><h2>{currentRevision?.reason ? "Transcription de la révision" : "Texte relevé sur l’étiquette"}</h2>
         <LabelWording text={source} evidence={evidence} />
         <p>Date imprimée · {currentRevision?.dateWording ?? scan.dateWording ?? "Illisible ou absente"}</p>
         {currentRevision?.dateValue && <p>{currentRevision.dateKind} · {currentRevision.dateValue}</p>}
-        {currentRevision?.reason && <details className="work-details"><summary>Comparer les transcriptions</summary>
+        {currentRevision?.reason && <details className="work-details"><Summary>Comparer les transcriptions</Summary>
           <div className="revision-diff"><div><h3>Lecture initiale</h3><LabelWording text={scan.rawSections ?? {}} /></div>
             <div><h3>Révision {currentRevision.number}</h3><LabelWording text={source} evidence={evidence} /></div></div>
         </details>}
@@ -87,7 +89,7 @@ export function SourceInspector({ wid, eid, id }: { wid: string; eid: string; id
           </button>)}</div>}
         {photo && asset && title && <figure key={photo.assetId}>
           <figcaption>{title}</figcaption>
-          <PhotoInspector key={selectedPhoto} src={asset} alt={`Étiquette originale du lot ${scan.deliveryLine.lotCode}`}
+          <PhotoInspector key={selectedPhoto} src={asset} alt={`Étiquette originale du lot ${scan.deliveryLine.lotCode}`} allowLightbox
             selected={photo.region ? { id: photo.assetId, ordinal: selectedPhoto, rawText: title, box: photo.region } : undefined} />
           <TechnicalDetails asset={asset} sha={photo.assetId === scan.assetId ? scan.sha256 : undefined} />
         </figure>}
@@ -108,7 +110,7 @@ function photoTitle(kind: string) {
 function TechnicalDetails({ asset, sha }: { asset: string; sha?: string }) {
   const action = useAction()
   const [computed, setComputed] = useState("")
-  return <details className="work-details"><summary>Détails techniques</summary>
+  return <details className="work-details"><Summary>Détails techniques</Summary>
     {sha || computed ? <p>SHA-256 <code>{sha ?? computed}</code></p>
       : <button type="button" disabled={action.pending} onClick={() => void action.run(async () => {
         const response = await apiResponse(asset)
@@ -127,7 +129,7 @@ function TechnicalDetails({ asset, sha }: { asset: string; sha?: string }) {
 function Correction({ path, detail, saved }: { path: string; detail: ScanDetail; saved: () => void }) {
   const action = useAction()
   const source = detail.currentRevision?.correctedSections ?? detail.scan.rawSections ?? {}
-  return <details className="work-details label-correction" key={detail.currentRevision?.id}><summary>Corriger la transcription</summary>
+  return <details className="work-details label-correction" key={detail.currentRevision?.id}><Summary>Corriger la transcription</Summary>
     <form className="work-form" onSubmit={action.submit(async form => {
       await apiRequest(`${path}/revisions`, jsonRequest("POST", {
         correctedSections: Object.fromEntries(Object.keys(sectionFields).map(key => [key, String(form.get(key)) || null])),
@@ -137,10 +139,10 @@ function Correction({ path, detail, saved }: { path: string; detail: ScanDetail;
       saved()
     })}>
       {(Object.keys(sectionFields) as (keyof Sections)[]).map(key => <label key={key}>{sectionFields[key]}
-        <textarea name={key} rows={3} defaultValue={source[key] ?? ""} maxLength={6000} />
+        <textarea name={key} placeholder="Recopiez la mention exacte" rows={3} defaultValue={source[key] ?? ""} maxLength={6000} />
       </label>)}
-      <label>Date imprimée <input name="date" defaultValue={detail.currentRevision?.dateWording ?? detail.scan.dateWording} maxLength={500} /></label>
-      <label>Motif de la correction <textarea name="reason" required maxLength={1000} /></label>
+      <label>Date imprimée <input name="date" placeholder="Ex. : 30/12/2026" defaultValue={detail.currentRevision?.dateWording ?? detail.scan.dateWording} maxLength={500} /></label>
+      <label>Motif de la correction <textarea name="reason" placeholder="Expliquez la correction" required maxLength={1000} /></label>
       <button className="primary" disabled={action.pending}>Créer une révision</button><ActionError error={action.error} />
       {action.error && <button type="button" onClick={saved}>Recharger la révision</button>}
     </form>
@@ -165,16 +167,16 @@ function SignForm({ path, detail, etag, saved }: { path: string; detail: ScanDet
       {detail.evidence.map(item => <fieldset key={item.id}><legend>{EU_ALLERGEN_LABELS_FR[item.category]} · {sections[item.section as keyof typeof sections] ?? item.section}</legend>
         <blockquote><mark>{item.originalQuote}</mark></blockquote>
         {item.caveat && <p>{item.caveat}</p>}
-        <label>Décision · {item.substanceFr} <select name={item.id} required defaultValue="">
+        <label>Décision · {item.substanceFr} <Select name={item.id} required defaultValue="">
           <option value="">Choisir</option><option value="CONFIRMED">Confirmer</option><option value="DISMISSED">Écarter</option>
-        </select></label>
-        <label>Motif <input name={`reason-${item.id}`} maxLength={1000} required={item.basis === "SULPHITE_THRESHOLD_UNRESOLVED"} /></label>
+        </Select></label>
+        <label>Motif <input name={`reason-${item.id}`} placeholder="Justifiez la décision" maxLength={1000} required={item.basis === "SULPHITE_THRESHOLD_UNRESOLVED"} /></label>
       </fieldset>)}
-      <label>Décision sur la date <select value={date} onChange={event => setDate(event.target.value)} required>
+      <label>Décision sur la date <Select value={date} onChange={event => setDate(event.target.value)} required>
         <option value="">Choisir</option><option value="ACCEPTED" disabled={revision?.dateKind === "UNREADABLE"}>Accepter la date relevée</option>
         <option value="NOT_APPLICABLE">Documenter comme non applicable</option>
-      </select></label>
-      <label>Justification de la date <input name="dateReason" required={date === "NOT_APPLICABLE"} maxLength={1000} /></label>
+      </Select></label>
+      <label>Justification de la date <input name="dateReason" placeholder="Expliquez votre décision sur la date" required={date === "NOT_APPLICABLE"} maxLength={1000} /></label>
       <button className="primary" disabled={!etag || action.pending}>Signer la révision</button>
       <ActionError error={action.error} />
       {action.error && <button onClick={saved} type="button">Recharger la révision</button>}

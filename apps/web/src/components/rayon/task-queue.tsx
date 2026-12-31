@@ -1,5 +1,8 @@
 "use client"
 
+import { Select } from "@/components/workbench/form-controls"
+import { useRef, useState } from "react"
+import { formatOperatorName } from "@/lib/presentation-fr"
 import Link from "next/link"
 import { useApiResource } from "@/hooks/use-api-resource"
 import { apiRequest, downloadApiFile, downloadFile, formatCents, formatDate, jsonRequest, workspaceApi } from "@/lib/api"
@@ -47,12 +50,12 @@ export function TaskQueue({ wid, storeId }: { wid: string; storeId?: string }) {
       { label: "Résolues", value: tasks.filter(task => task.status === "DONE").length },
     ]} />}
     <div className="toolbar task-filters">
-      {!storeId && <label>Magasin <select value={selectedStore ?? ""} onChange={event => selection.set({ magasin: event.target.value, tache: null })}>
+      {!storeId && <label>Magasin <Select value={selectedStore ?? ""} onChange={event => selection.set({ magasin: event.target.value, tache: null })}>
         <option value="">Tous les magasins</option>{stores.data?.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}
-      </select></label>}
-      <label>État <select value={state ?? ""} onChange={event => selection.set({ etat: event.target.value, tache: null })}>
+      </Select></label>}
+      <label>État <Select value={state ?? ""} onChange={event => selection.set({ etat: event.target.value, tache: null })}>
         <option value="">Tous les états</option>{["OPEN", "ASSIGNED", "DONE", "DISMISSED"].map(value => <option key={value} value={value}>{outcomes[value]}</option>)}
-      </select></label>
+      </Select></label>
       <div className="toolbar task-exports">
         <button type="button" disabled={exportAction.pending || !tasks} onClick={() => void exportTasks("csv")}>Exporter CSV</button>
         <button type="button" disabled={exportAction.pending || !tasks} onClick={() => void exportTasks("json")}>Exporter JSON</button>
@@ -61,15 +64,15 @@ export function TaskQueue({ wid, storeId }: { wid: string; storeId?: string }) {
     <ActionError error={exportAction.error} /><ResourceState resource={resource} />
     <div className={`split-work ${selected ? "has-inspector" : ""}`}>
       <div className="work-content">
-        {!!tasks?.length && <div className="table-scroll"><table><thead><tr><th scope="col">Action</th><th scope="col">Baie</th><th scope="col">Attribuée à</th><th scope="col">État</th></tr></thead>
+        {!!tasks?.length && <div className="table-scroll"><table className="task-table"><thead><tr><th scope="col">Action</th><th scope="col">Baie</th><th scope="col">Attribuée à</th><th scope="col">État</th></tr></thead>
           <tbody>{tasks.map(task => <tr key={task.id}><th scope="row">
             <button type="button" aria-pressed={selected?.id === task.id} onClick={() => selection.set({ tache: task.id })}>{actions[task.kind] ?? task.kind}</button>
-            <small>{task.detectedLabel}</small></th><td>{task.store?.code} / {task.bay?.code}</td><td>{task.assignee?.displayName ?? "À attribuer"}</td>
+            <small>{task.detectedLabel}</small></th><td>{task.store?.code} / {task.bay?.code}</td><td>{task.assignee ? formatOperatorName(task.assignee.displayName) : "À attribuer"}</td>
             <td><Status tone={task.status === "DONE" ? "ok" : "pending"}>{outcomes[task.status] ?? task.status}</Status></td></tr>)}</tbody>
         </table></div>}
         {tasks?.length === 0 && <p>Aucune tâche pour ces filtres.</p>}
       </div>
-      {selected && <Inspector title={actions[selected.kind] ?? selected.kind} close={() => selection.set({ tache: null })}>
+      {selected && <Inspector revealKey={selected.id} title={actions[selected.kind] ?? selected.kind} close={() => selection.set({ tache: null })}>
         <Link href={`${base}/audits/${selected.shelfAuditId}`}>Voir l’audit source</Link>
         <p>{selected.detectedLabel} · {selected.ean13}</p>
         <p>Attendu {formatCents(selected.expectedPriceCents)} · Observé {formatCents(selected.shelfPriceCents)}</p>
@@ -84,6 +87,10 @@ export function TaskQueue({ wid, storeId }: { wid: string; storeId?: string }) {
 function TaskEditor({ task, path, saved }: { task: Task; path: string; saved: () => void }) {
   const session = useWorkspaceSession()
   const action = useAction()
+  const [assignError, setAssignError] = useState("")
+  const [resolutionError, setResolutionError] = useState("")
+  const assigneeRef = useRef<HTMLSelectElement>(null)
+  const resolutionRef = useRef<HTMLTextAreaElement>(null)
   const manage = session?.capabilities.manage
   const members = useApiResource<{ id: string; displayName: string }[]>(manage && task.status === "OPEN" ? `${path}/assignees` : undefined)
   if (!session?.capabilities.operate || task.status === "DONE" || task.status === "DISMISSED") return null
@@ -94,11 +101,24 @@ function TaskEditor({ task, path, saved }: { task: Task; path: string; saved: ()
 
   if (task.status === "OPEN") return <div className="work-form">
     <button type="button" className="primary" disabled={action.pending} onClick={() => void action.run(() => claim(session.userId))}>Me l’attribuer</button>
-    {manage && <form className="work-form" onSubmit={action.submit(form => claim(String(form.get("assignee"))))}>
-      <label>Membre éligible <select name="assignee" required defaultValue="">
+    {manage && <form className="work-form" noValidate onSubmit={event => {
+      event.preventDefault()
+      const assignee = String(new FormData(event.currentTarget).get("assignee") ?? "")
+      if (!assignee) {
+        setAssignError("Sélectionnez un membre avant d’attribuer la tâche.")
+        assigneeRef.current?.focus()
+        return
+      }
+      setAssignError("")
+      void action.run(() => claim(assignee))
+    }}>
+      <label>Membre éligible <Select ref={assigneeRef} name="assignee" required defaultValue=""
+        aria-invalid={Boolean(assignError) || undefined} aria-describedby={assignError ? "task-assign-error" : undefined}
+        onChange={() => setAssignError("")}>
         <option value="">Sélectionner un membre</option>
-        {members.data?.map(member => <option key={member.id} value={member.id}>{member.displayName}</option>)}
-      </select></label>
+        {members.data?.map(member => <option key={member.id} value={member.id}>{formatOperatorName(member.displayName)}</option>)}
+      </Select></label>
+      {assignError && <p id="task-assign-error" className="validation-error" role="alert">{assignError}</p>}
       <button disabled={action.pending}>Attribuer</button>
       <ResourceState resource={members} />
     </form>}
@@ -106,16 +126,29 @@ function TaskEditor({ task, path, saved }: { task: Task; path: string; saved: ()
   </div>
 
   if (!manage && task.assigneeId !== session.userId) return null
-  return <form className="work-form" onSubmit={action.submit(async form => {
+  return <form className="work-form" noValidate onSubmit={event => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
     const status = String(form.get("status"))
-    const resolution = String(form.get("resolution"))
-    await apiRequest(`${path}/${task.id}`, jsonRequest("PATCH", { status, resolution }))
-    saved()
-  })}>
-    <label>Nouvel état <select name="status" defaultValue="DONE">
+    const resolution = String(form.get("resolution") ?? "").trim()
+    if (!resolution) {
+      setResolutionError("Saisissez un compte-rendu de résolution.")
+      resolutionRef.current?.focus()
+      return
+    }
+    setResolutionError("")
+    void action.run(async () => {
+      await apiRequest(`${path}/${task.id}`, jsonRequest("PATCH", { status, resolution }))
+      saved()
+    })
+  }}>
+    <label>Nouvel état <Select name="status" defaultValue="DONE">
       <option value="DONE">Terminée</option><option value="DISMISSED">Écartée</option>
-    </select></label>
-    <label>Résolution <textarea name="resolution" required maxLength={1000} /></label>
+    </Select></label>
+    <label>Résolution <textarea ref={resolutionRef} name="resolution" placeholder="Ex. : Étiquette remplacée et prix vérifié" required maxLength={1000}
+      aria-invalid={Boolean(resolutionError) || undefined} aria-describedby={resolutionError ? "task-resolution-error" : undefined}
+      onChange={() => setResolutionError("")} /></label>
+    {resolutionError && <p id="task-resolution-error" className="validation-error" role="alert">{resolutionError}</p>}
     <button className="primary" disabled={action.pending}>Mettre à jour la tâche</button>
     <ActionError error={action.error} />
     <button type="button" disabled={action.pending} onClick={() => void action.run(async () => {

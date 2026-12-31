@@ -1,5 +1,6 @@
 "use client"
 
+import { Select } from "@/components/workbench/form-controls"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useApiResource } from "@/hooks/use-api-resource"
@@ -66,18 +67,20 @@ export function BrandWorkbench({ wid, bid }: { wid: string; bid: string }) {
   return <>
     <Title eyebrow={brand.canonicalHost} actions={<Link className="button" href={`${base}/brands/${bid}/prompts`}>Jeux de requêtes</Link>}>{brand.name}</Title>
     <div className="toolbar geo-filters">
-      <label>Source <select value={source} onChange={event => selection.set({ source: event.target.value, cohorte: null, point: null })}>
+      <label>Source <Select value={source} onChange={event => selection.set({ source: event.target.value, cohorte: null, point: null })}>
         <option value="LIVE">En direct</option><option value="REPLAY">Démonstration · Rejeu</option>
-      </select></label>
-      <label>Marque <select value={bid} onChange={event => router.push(`${base}/brands/${event.target.value}`)}>
+      </Select></label>
+      <label>Marque <Select value={bid} onChange={event => router.push(`${base}/brands/${event.target.value}`)}>
         {(brands.data?.some(other => other.id === bid) ? brands.data : [brand, ...(brands.data ?? [])]).map(other => <option key={other.id} value={other.id}>{other.name}</option>)}
-      </select></label>
-      <label>Révision <select value={revision ?? ""} onChange={event => selection.set({ revision: event.target.value, cohorte: null, point: null })}>
+      </Select></label>
+      <label>Révision <Select value={revision ?? ""} onChange={event => selection.set({ revision: event.target.value, cohorte: null, point: null })}>
         {!revisions.length && <option value="">Aucune révision</option>}
         {revisions.map(item => <option key={item.id} value={item.id}>{item.name} · r{item.number}</option>)}
-      </select></label>
-      <label>Du <input type="date" value={from ?? ""} onChange={event => selection.set({ de: event.target.value, point: null })} /></label>
-      <label>Au <input type="date" min={from} value={to ?? ""} onChange={event => selection.set({ au: event.target.value, point: null })} /></label>
+      </Select></label>
+      <div className="geo-date-pair">
+        <label>Du <input type="date" value={from ?? ""} onChange={event => selection.set({ de: event.target.value, point: null })} /></label>
+        <label>Au <input type="date" min={from} value={to ?? ""} onChange={event => selection.set({ au: event.target.value, point: null })} /></label>
+      </div>
     </div>
     {series && <KpiStrip label="Dernière mesure de la série" metrics={[
       { label: "Mentions", value: latest?.mentionRatePercent == null ? "—" : `${latest.mentionRatePercent.toLocaleString("fr-FR")} %` },
@@ -88,25 +91,26 @@ export function BrandWorkbench({ wid, bid }: { wid: string; bid: string }) {
     ]} />}
     <p>Concurrents · {brand.competitors?.map(item => item.competitorBrand.name).join(", ") || "Aucun concurrent configuré"}</p>
     <ResourceState resource={sets} /><ResourceState resource={trends} />
-    {(trends.data?.series.length ?? 0) > 1 && <label>Série comparable <select value={seriesIndex} onChange={event => selection.set({ cohorte: event.target.value, point: null })}>
+    {(trends.data?.series.length ?? 0) > 1 && <label>Série comparable <Select value={seriesIndex} onChange={event => selection.set({ cohorte: event.target.value, point: null })}>
       {trends.data?.series.map((item, index) => <option key={index} value={index}>
         {item.comparisonSnapshot.requestedModel ?? "Modèle non renseigné"} · {item.comparisonSnapshot.competitors.map(other => other.name).join(", ") || "Sans concurrent"} · {formatDate(item.points[0].createdAt)}
       </option>)}
-    </select></label>}
+    </Select></label>}
     {series ? <VisibilityTrend series={series} points={points} brandId={bid} scanBase={`${base}/scans`}
       selected={selection.get("point")} onSelect={id => selection.set({ point: id })} /> : trends.data && <p className="notice">Aucune série disponible pour cette révision.</p>}
     {recordedCosts.length > 0 && recordedCosts.length < (lastSamples.data?.length ?? 0) && <p>Le coût affiché couvre les réponses dont le coût a été enregistré.</p>}
-    {session?.capabilities.operate && <ScanAction path={`${path}/scans`} href={`${base}/scans`} revision={revision} disabled={Boolean(brand.archivedAt)} />}
+    {session?.capabilities.operate && <ScanAction wid={wid} path={`${path}/scans`} href={`${base}/scans`} revision={revision} disabled={Boolean(brand.archivedAt)} />}
     {session?.capabilities.manage && !brand.archivedAt && <div className="toolbar">
       <BrandEditor path={path} brand={brand} saved={detail.refresh} />
       {brands.data && <CompetitorEditor key={brand.id} path={path} collection={`${workspaceApi(wid)}/geo/brands`} brand={brand}
         brands={brands.data} registered={brands.refresh} saved={() => { detail.refresh(); trends.refresh() }} />}
     </div>}
     <section className="ruled-section"><h2>Historique des analyses</h2><ResourceState resource={runs} />
-      {runs.data?.filter(run => inRange(run.createdAt)).map(run => <RowLink key={run.id} href={`${base}/scans/${run.id}`}>
+      {runs.data?.filter(run => inRange(run.createdAt)).map(run => <Link className="row-link geo-history-row" key={run.id} href={`${base}/scans/${run.id}`}>
         <span>{formatDate(run.createdAt, "Europe/Paris", true)}</span>
-        <span>{runLabels[run.status] ?? run.status}</span><SourceBadge source={run.source} />
-      </RowLink>)}
+        <span>{runLabels[run.status] ?? run.status}</span>
+        <SourceBadge source={run.source} />
+      </Link>)}
       {runs.data && !runs.data.some(run => inRange(run.createdAt)) && <p>Aucune analyse dans cette période.</p>}
     </section>
   </>

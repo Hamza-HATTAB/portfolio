@@ -168,14 +168,16 @@ export class GeoRadarService {
       where: { workspaceId, id },
       include: {
         pages: { orderBy: { fetchedAt: 'asc' } },
+        operationEvents: { take: 1, select: { seq: true } },
         mentions: { select: { status: true, citedUrls: true, brandMatches: true } },
       },
     });
     if (!run) throw new NotFoundException('Scan was not found');
-    const { mentions, ...scan } = run;
+    const { mentions, operationEvents, ...scan } = run;
     const snapshot = comparisonSnapshotSchema.safeParse(scan.comparisonSnapshot);
     return {
       ...scan,
+      hasOperationEvents: operationEvents.length > 0,
       metrics: scan.source !== 'LEGACY_UNKNOWN' && snapshot.success
         ? scoreComparison([snapshot.data.primary, ...snapshot.data.competitors], asScored(mentions)) : null,
     };

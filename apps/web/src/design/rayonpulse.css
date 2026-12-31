@@ -1,4 +1,4 @@
-html:has(.rayonpulse) {
+html:has(> body > [data-site-product="rayonpulse"]) {
   --canvas: #f4f6f2;
   --surface: #ffffff;
   --raised: #eaf1ed;
@@ -84,3 +84,12 @@ html:has(.rayonpulse) {
 @media (width <= 767px) {
   .rayonpulse .task-exports { margin-inline-start: 0; }
 }
+
+.rayonpulse .task-table { min-inline-size: 42rem; }
+.task-table thead th { white-space: nowrap; }
+.task-table thead th:nth-child(1) { inline-size: 40%; }
+.task-table thead th:nth-child(2) { inline-size: 15%; }
+.task-table thead th:nth-child(3) { inline-size: 25%; }
+.rayonpulse .review-summary { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--step-2); }
+.rayonpulse .review-summary button { width: 100%; justify-content: flex-start; text-align: start; }
+.validation-error { color: var(--warning); font-size: 0.875rem; font-weight: 500; }

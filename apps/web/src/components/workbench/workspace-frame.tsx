@@ -2,7 +2,8 @@ import { notFound } from "next/navigation"
 import { Suspense, type ReactNode } from "react"
 import { Loading } from "./boundaries"
 import { WorkspaceSessionProvider } from "./workspace-session"
-import { Workspace, type Product } from "./navigation"
+import type { Product } from "@/lib/products"
+import { Workspace } from "./navigation"
 
 type Props = { children: ReactNode; params: Promise<{ wid: string }>; product: Product }
 

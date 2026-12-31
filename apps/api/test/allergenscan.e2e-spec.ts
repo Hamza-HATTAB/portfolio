@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { EU_ALLERGEN_CATEGORIES } from '@portfolio/contracts';
+import { EU_ALLERGEN_CATEGORIES, EU_ALLERGEN_LABELS_FR } from '@portfolio/contracts';
 
 const issuer = 'urn:portfolio:allergen-test';
 const secret = randomBytes(32).toString('hex');
@@ -387,6 +387,18 @@ test('AllergenScan FR custody, label revisions, matrix asOf, and affected dishes
   assert.ok(asOfCsv.raw.includes('"GLUTEN","CRUSTACEANS","EGGS"'));
   assert.ok(asOfCsv.raw.includes('"1"'));
   assert.ok(!asOfCsv.raw.includes('sésame'));
+
+  const frenchCsv = await req(
+    `${base}/allergen/establishments/${estA.body.id}/matrix/export.csv?locale=fr&asOf=${encodeURIComponent(snapshotBeforeAmendment)}`,
+  );
+  assert.equal(frenchCsv.status, 200);
+  assert.deepEqual(frenchCsv.raw.split('\r\n')[0].split(','), [
+    'Établissement', 'Plat', 'Catégorie', 'Révision', 'Date de publication', 'Date du relevé',
+    'Complétude de la recette', 'État de la revue', ...EU_ALLERGEN_CATEGORIES.map(category => EU_ALLERGEN_LABELS_FR[category]),
+  ].map(label => `"${label}"`));
+  assert.match(frenchCsv.raw, /"Complète","Publiée","Contient/);
+  assert.ok(!frenchCsv.raw.includes('Contient (sésame)'));
+  assert.equal(frenchCsv.headers.get('x-evidence-sources'), asOfCsv.headers.get('x-evidence-sources'));
 
   const receptionQueue = await req(`${base}/allergen/deliveries`);
   assert.equal(receptionQueue.status, 200);

@@ -24,6 +24,7 @@ test('live quota stays visible and is separated from replay and immutable recipe
   }), 202);
   const result = await eventually(async () => expectJson(await api(`/geo/scans/${live.id}`)), row => row.status === 'FAILED');
   assert.equal(result.source, 'LIVE');
+  assert.equal(result.hasOperationEvents, true);
   const samples = await expectJson(await api(`/geo/scans/${live.id}/samples`));
   assert.ok(samples.length > 0);
   assert.ok(samples.every((sample: any) => sample.status === 'QUOTA' && sample.errorCode === 'PROVIDER_HTTP_429' && !sample.answerText));
@@ -53,6 +54,17 @@ test('live quota stays visible and is separated from replay and immutable recipe
   assert.ok(evidence.items[0].evidence[0].originalQuote);
   const current = await expectJson(await api('/allergen/scans/demo-v1-label-scan-0'));
   assert.equal(current.currentRevision.number, 2);
+  assert.equal(current.hasOperationEvents, false);
+  const nuts = await expectJson(await api(`/allergen/dish-revisions/${dish(before).dishRevisionId}/evidence?category=NUTS`));
+  const [almond] = nuts.items[0].evidence;
+  assert.equal(nuts.items[0].revision.number, 1);
+  assert.equal(almond.substanceFr, 'amande');
+  assert.match(almond.originalQuote, /amandes/i);
+  assert.deepEqual(almond.photo, {
+    assetId: 'demo-v1-label',
+    sha256: '4e141bdc2c1a38c3f08d9e1bf23029044a95c1a19819463fa30514a1ccf8029b',
+    region: { x: 0.09, y: 0.44, w: 0.41, h: 0.075 },
+  });
 
   const category = randomUUID();
   const ids = Array.from({ length: 53 }, (_, index) => `${category}-${String(53 - index).padStart(2, '0')}`);
@@ -74,7 +86,28 @@ test('live quota stays visible and is separated from replay and immutable recipe
     const next = await expectJson(await api(`${matrixPath}?category=${category}&cursor=${encodeURIComponent(first.nextCursor)}`));
     assert.equal(first.asOf, next.asOf);
     assert.deepEqual([...first.items, ...next.items].map(item => item.dishId), ids);
+
+    const amended = await prisma.dishRevision.create({ data: {
+      workspaceId, establishmentId, dishId: ids[0], number: 2, recipeCompleteness: 'COMPLETE',
+      status: 'DRAFT',
+      ingredients: { create: { labelRevisionId: current.currentRevision.id, ingredientName: 'Brioche' } },
+    } });
+    await prisma.dishRevision.update({
+      where: { id: amended.id },
+      data: { status: 'PUBLISHED', reviewedById: reviewer.id, publishedAt: new Date('2026-12-07T09:00:00Z') },
+    });
+    const addendum = await expectJson(await api(`/allergen/dish-revisions/${amended.id}/evidence?category=NUTS`));
+    const [hazelnut] = addendum.items[0].evidence;
+    assert.equal(addendum.items[0].revision.number, 2);
+    assert.equal(hazelnut.substanceFr, 'noisette');
+    assert.match(hazelnut.originalQuote, /noisettes/i);
+    assert.deepEqual(hazelnut.photo, {
+      assetId: 'demo-v1-precautionary',
+      sha256: '25c859eaaf00bb116b7ce10100dee4cb444ce319a2eb6d558d7cc18d9eb36060',
+      region: { x: 0.09, y: 0.46, w: 0.82, h: 0.14 },
+    });
   } finally {
+    await prisma.dishRevision.deleteMany({ where: { workspaceId, dish: { category } } });
     await prisma.menuDish.deleteMany({ where: { workspaceId, category } });
   }
 });

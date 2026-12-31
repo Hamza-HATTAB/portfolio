@@ -1,5 +1,7 @@
 import type { CatalogSkuRecord, ShelfCoverage } from "@portfolio/contracts"
 
+import { statusLabelsFr } from "@/lib/presentation-fr"
+
 export type Store = { id: string; code: string; name: string; timeZone: string }
 export type Bay = { id: string; storeId: string; code: string; name: string; store?: Store }
 export type Sku = { id: string; ean13: string; productName: string; packQuantity?: string; packUnit?: string; packCount?: number }
@@ -13,7 +15,7 @@ export type Finding = {
   actualCents?: number | null; reason: string; decision?: string | null; decisionReason?: string
 }
 export type Audit = {
-  source?: string; failureCode?: string
+  source?: string; failureCode?: string; hasOperationEvents?: boolean
   id: string; bayCode: string; bayId: string | null; assetId?: string | null; createdAt: string; capturedAt?: string | null
   coverage?: ShelfCoverage; extractionStatus: string; reviewStatus: string; bay?: Bay | null; version: number
   observations?: Observation[]; findings?: Finding[]; comparisonSnapshot?: { catalog: CatalogSkuRecord[] }
@@ -31,10 +33,10 @@ export const outcomes: Record<string, string> = {
   OPEN: "À traiter", ASSIGNED: "Attribuée", DONE: "Terminée", DISMISSED: "Écartée",
   CONFIRMED: "Confirmée", QUEUED: "En attente", RUNNING: "Lecture en cours", COMPLETE: "Lecture terminée",
   FAILED: "Échec de la lecture", REVIEW_REQUIRED: "À vérifier", REVIEWED: "Revue terminée", PENDING: "En attente",
-  NO_FINDINGS: "Aucun écart relevé", UNAVAILABLE: "Revue indisponible", LEGACY: "Archive",
+  ...statusLabelsFr, NO_FINDINGS: statusLabelsFr.CLEAR, UNAVAILABLE: "Revue indisponible", LEGACY: "Archive",
 }
 export const findingLabels: Record<string, string> = {
-  LOW_FACINGS: "Facings insuffisants", NOT_OBSERVED: "Produit non observé", PRICE_MISMATCH: "Écart de prix",
+  LOW_FACINGS: "Produits de face insuffisants", NOT_OBSERVED: "Produit non observé", PRICE_MISMATCH: "Écart de prix",
   PROMO_MISMATCH: "Écart de promotion", UNKNOWN_SKU: "Produit non identifié", UNRESOLVED: "Étiquette à vérifier",
   UNREADABLE_TAG: "Étiquette illisible", PACK_MISMATCH: "Format incohérent",
 }

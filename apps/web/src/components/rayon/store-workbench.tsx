@@ -1,5 +1,6 @@
 "use client"
 
+import { Select } from "@/components/workbench/form-controls"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useApiResource } from "@/hooks/use-api-resource"
@@ -38,9 +39,9 @@ export function Stores({ wid, storeId }: { wid: string; storeId?: string }) {
       {stores.data?.length === 0 && <EmptyState action={storeAction || undefined} href="/espaces?produit=rayonpulse">Aucun magasin dans cet espace.</EmptyState>}
     </div> : <>
       {store && <div className="toolbar">
-        <label>Choisir un magasin <select value={store.id} onChange={event => router.push(`${base}/stores/${event.target.value}`)}>
+        <label>Choisir un magasin <Select value={store.id} onChange={event => router.push(`${base}/stores/${event.target.value}`)}>
           {stores.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select></label>
+        </Select></label>
         <Link className="button" href={`${base}/stores/${store.id}/catalog`}>Catalogue et règles tarifaires</Link>
         <Link className="button" href={`${base}/stores/${store.id}/tasks`}>Tâches du magasin</Link>
       </div>}
@@ -75,8 +76,8 @@ export function BayWorkbench({ wid, bid }: { wid: string; bid: string }) {
     <section className="ruled-section"><h2>Audits de la baie</h2>
       {rows?.map(item => <RowLink key={item.id} href={storeId ? `${base}/stores/${storeId}/audits/${item.id}` : `${base}/audits/${item.id}`}>
         <span>{formatDate(item.capturedAt ?? item.createdAt, store?.timeZone, true)}</span>
-        <Status tone={item.extractionStatus === "FAILED" ? "warning" : item.reviewStatus === "REVIEWED" ? "ok" : "pending"}>
-          {outcomes[item.extractionStatus === "COMPLETE" ? item.reviewStatus : item.extractionStatus] ?? item.reviewStatus}
+        <Status tone={item.extractionStatus === "FAILED" ? "warning" : ["REVIEWED", "CLEAR", "NO_FINDINGS"].includes(item.reviewStatus) ? "ok" : "pending"}>
+          {outcomes[item.extractionStatus === "COMPLETE" ? item.reviewStatus : item.extractionStatus] ?? (item.extractionStatus === "COMPLETE" ? item.reviewStatus : item.extractionStatus)}
         </Status><SourceBadge source={item.source} />
       </RowLink>)}
       {rows?.length === 0 && <p>Aucun audit enregistré pour cette baie.</p>}

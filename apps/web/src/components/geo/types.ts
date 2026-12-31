@@ -9,7 +9,7 @@ export type Revision = { id: string; number: number; prompts: { id: string; text
 export type Metrics = ReturnType<typeof computeMentionMetrics> & { brandId: string }
 export type Comparison = { primary: Brand; competitors: Brand[]; requestedModel?: string }
 export type Run = {
-  id: string; brandId: string; createdAt: string; status: string; source: string; failureCode?: string
+  id: string; brandId: string; createdAt: string; status: string; source: string; failureCode?: string; hasOperationEvents?: boolean
   comparisonSnapshot?: Comparison | null; metrics?: Metrics[] | null; pages?: Page[]
 }
 export type Series = { promptRevisionId: string; comparisonSnapshot: Comparison; points: Point[] }

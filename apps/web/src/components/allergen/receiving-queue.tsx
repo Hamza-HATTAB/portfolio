@@ -1,5 +1,7 @@
 "use client"
 
+import { notifyOperationChange } from "@/lib/operation-telemetry"
+import { Select, Summary } from "@/components/workbench/form-controls"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useRef, useState, type FormEvent } from "react"
@@ -60,10 +62,10 @@ export function ReceivingQueue({ wid, eid, history = false }: { wid: string; eid
       const form = new FormData(event.currentTarget)
       selection.set({ lot: String(form.get("lot")).trim(), fournisseur: String(form.get("supplier")), curseur: null })
     }}>
-      <label>Lot <input name="lot" defaultValue={lot} maxLength={120} /></label>
-      <label>Fournisseur <select name="supplier" defaultValue={supplierId ?? ""}>
+      <label>Lot <input name="lot" placeholder="Ex. : BR-261201" defaultValue={lot} maxLength={120} /></label>
+      <label>Fournisseur <Select name="supplier" defaultValue={supplierId ?? ""}>
         <option value="">Tous</option>{suppliers.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select></label>
+      </Select></label>
       <button>Filtrer</button>
     </form>
     <ResourceState resource={scans} />
@@ -82,7 +84,7 @@ export function ReceivingQueue({ wid, eid, history = false }: { wid: string; eid
           <Status tone={state === "SIGNED" ? "ok" : state === "FAILED" ? "warning" : "pending"}>{labelStates[state] ?? state}</Status><SourceBadge source={scan.source} />
         </RowLink>
       })}
-      {scans.data?.items.length === 0 && <p>Aucune étiquette pour ces filtres.</p>}
+      {scans.data?.items.length === 0 && <p className="ledger-empty">Aucune étiquette pour ces filtres.</p>}
     </section>
     <div className="toolbar">
       {cursor && <button type="button" onClick={() => selection.set({ curseur: null })}>Première page</button>}
@@ -118,6 +120,7 @@ function DeliveryForm({ wid, establishment, suppliers, refreshSuppliers, manage 
       uploaded.current.keys.set(lineId, key)
       const result = await apiRequest<{ id: string }>(`${path}/delivery-lines/${encodeURIComponent(lineId)}/scans`,
         jsonRequest("POST", { assetId: uploaded.current.id }, { "Idempotency-Key": key }))
+      notifyOperationChange(wid)
       router.push(`/allergenscan/w/${wid}/establishments/${establishment.id}/labels/${result.id}`)
     })
   }
@@ -141,14 +144,14 @@ function DeliveryForm({ wid, establishment, suppliers, refreshSuppliers, manage 
       close()
     })}>
       <SupplierSelect suppliers={suppliers} value={supplierId} onChange={setSupplier} />
-      <label>Référence de livraison <input name="reference" required maxLength={120} /></label>
+      <label>Référence de livraison <input name="reference" placeholder="Ex. : LYON-261201" required maxLength={120} /></label>
       <label>Date de réception avec décalage horaire <input name="receivedAt" required placeholder="2026-12-07T09:00:00+01:00" /></label>
       <ResourceState resource={products} />
       {Array.from({ length: count }, (_, index) => <fieldset key={index}><legend>Ligne {index + 1}</legend>
-        <label>Produit fournisseur <select name={`product-${index}`} required><option value="">Choisir</option>
+        <label>Produit fournisseur <Select name={`product-${index}`} required><option value="">Choisir</option>
           {products.data?.filter(item => !item.archivedAt).map(item => <option value={item.id} key={item.id}>{item.name} · {item.supplierRef}</option>)}
-        </select></label>
-        <label>Code du lot <input name={`lot-${index}`} required maxLength={120} /></label>
+        </Select></label>
+        <label>Code du lot <input name={`lot-${index}`} placeholder="Ex. : BR-261201" required maxLength={120} /></label>
       </fieldset>)}
       <div className="toolbar"><button type="button" disabled={count >= 200} onClick={() => setCount(count + 1)}>Ajouter une ligne</button>
         {count > 1 && <button type="button" onClick={() => setCount(count - 1)}>Retirer la dernière ligne</button>}
@@ -164,10 +167,10 @@ function DeliveryForm({ wid, establishment, suppliers, refreshSuppliers, manage 
     }} />
     <h3>Associer une photo à une ligne de livraison</h3>
     <form ref={photoForm} className="work-form" onSubmit={submitCapture}>
-      {!!lines.length && <label>Lot de la livraison enregistrée <select value={lineId} onChange={event => setLineId(event.target.value)}>
+      {!!lines.length && <label>Lot de la livraison enregistrée <Select value={lineId} onChange={event => setLineId(event.target.value)}>
         {lines.map(line => <option value={line.id} key={line.id}>{line.lotCode}</option>)}
-      </select></label>}
-      {!lines.length && <label>Identifiant de la ligne <input value={lineId} required onChange={event => setLineId(event.target.value)} /></label>}
+      </Select></label>}
+      {!lines.length && <label>Identifiant de la ligne <input value={lineId} placeholder="Identifiant de la ligne reçue" required onChange={event => setLineId(event.target.value)} /></label>}
       <fieldset disabled={capture.pending}><legend>Photo de l’étiquette</legend><EvidencePicker file={file} choose={setFile} /></fieldset>
       <button className="primary" disabled={!file || !lineId || capture.pending}>Lire l’étiquette</button>
       <ActionError error={capture.error} />
@@ -185,7 +188,7 @@ function DeliveryLedger({ path, wid, eid, choose }: {
   const [cursor, setCursor] = useState<string>()
   const deliveries = useApiResource<List<LedgerEntry>>(open ? `${path}/deliveries${queryString({ establishmentId: eid, cursor })}` : undefined)
   return <details className="work-details" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Registre des livraisons</summary>
+    <Summary>Registre des livraisons</Summary>
     <ResourceState resource={deliveries} />
     {deliveries.data?.items.length === 0 && <p>Aucune livraison enregistrée.</p>}
     {deliveries.data?.items.map(entry => <section className="ruled-section" key={entry.id}>

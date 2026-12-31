@@ -1,11 +1,18 @@
 "use client"
 
+import { useState } from "react"
+import { Summary } from "@/components/workbench/form-controls"
 import { useApiResource } from "@/hooks/use-api-resource"
 import { downloadFile, safeHttpUrl } from "@/lib/api"
 import { ResourceState, Status } from "../workbench/controls"
 import type { Page, Patch } from "./types"
 
 const statuses: Record<string, string> = { VALID: "Patch validé", NO_CHANGE: "Aucun changement nécessaire", NEEDS_REVIEW: "À vérifier", FAILED: "Audit en échec" }
+const opLabels: Record<string, string> = { add: "Ajouter", replace: "Remplacer", remove: "Supprimer" }
+
+function serializePatch(operations: NonNullable<Patch["operations"]>) {
+  return JSON.stringify(operations.map(({ op, path, value }) => ({ op, path, value })), null, 2)
+}
 
 function previousValue(document: unknown, path: string) {
   let current = document
@@ -33,6 +40,7 @@ const htmlTags: Record<string, [string, string]> = {
 
 export function PagePatch({ endpoint, page, operation, select }: { endpoint: string; page: Page; operation?: string; select: (id: string) => void }) {
   const resource = useApiResource<Patch>(endpoint)
+  const [copyFeedback, setCopyFeedback] = useState("")
   const patch = resource.data
   const selected = patch?.operations?.[Number(operation ?? 0)]
   const facts = [
@@ -54,15 +62,29 @@ export function PagePatch({ endpoint, page, operation, select }: { endpoint: str
         <ol className="patch-list">{patch.operations.map((item, index) => {
           const old = previousValue(page.existingJsonLd, item.path)
           return <li key={index}>
-            <button type="button" aria-pressed={selected === item} onClick={() => select(String(index))}><code>{item.op} {item.path}</code></button>
+            <button type="button" className="patch-op-chip" aria-pressed={selected === item} onClick={() => select(String(index))}>
+              <span className="patch-op-label">{opLabels[item.op] ?? item.op}</span>
+              <code>{item.path}</code>
+            </button>
             {(item.op === "replace" || item.op === "remove") && old !== undefined && <DiffCode kind="before" value={old} />}
             {item.op !== "remove" && <DiffCode kind="after" value={item.value} />}
           </li>
         })}</ol>
-        <button type="button" onClick={() => {
-          const operations = patch.operations?.map(({ op, path, value }) => ({ op, path, value }))
-          downloadFile(new Blob([JSON.stringify(operations, null, 2)], { type: "application/json" }), "patch-jsonld.json")
-        }}>Exporter le patch JSON</button>
+        <div className="toolbar">
+          <button type="button" onClick={() => {
+            downloadFile(new Blob([serializePatch(patch.operations ?? [])], { type: "application/json" }), "patch-jsonld.json")
+          }}>Exporter le patch JSON</button>
+          <button type="button" onClick={async () => {
+            try {
+              if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable")
+              await navigator.clipboard.writeText(serializePatch(patch.operations ?? []))
+              setCopyFeedback("Patch JSON-LD copié.")
+            } catch {
+              setCopyFeedback("Copie impossible dans ce navigateur.")
+            }
+          }}>Copier le patch JSON-LD</button>
+        </div>
+        {copyFeedback && <p className="sampled" role="status" aria-live="polite">{copyFeedback}</p>}
       </>}
     </>}
     </section><section className="evidence-stack"><h3>Extraits de la page enregistrée</h3>
@@ -75,6 +97,6 @@ export function PagePatch({ endpoint, page, operation, select }: { endpoint: str
       const tags = htmlTags[source ?? ""]
       return <div key={source}><dt>{title}</dt><dd><code>{tags?.[0]}{grounded ? <mark>{text}</mark> : text}{tags?.[1]}</code></dd></div>
     })}</dl></section></div>
-    <details className="work-details"><summary>JSON-LD existant</summary><pre>{JSON.stringify(page.existingJsonLd, null, 2)}</pre></details>
+    <details className="work-details"><Summary>JSON-LD existant</Summary><pre>{JSON.stringify(page.existingJsonLd, null, 2)}</pre></details>
   </div>
 }

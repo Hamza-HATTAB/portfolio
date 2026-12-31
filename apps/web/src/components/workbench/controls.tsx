@@ -3,7 +3,7 @@
 import { AlertCircle, Check, ChevronRight, Clock, X } from "lucide-react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react"
 import { apiErrorMessage } from "@/lib/api"
 
 export function Status({ children, tone = "pending" }: { children: ReactNode; tone?: "pending" | "ok" | "warning" }) {
@@ -75,35 +75,66 @@ export function useSelection() {
   return { get: (name: string) => params.get(name) ?? undefined, set }
 }
 
-export function Inspector({ title, close, children, drawer = false, busy = false }: { title: string; close: () => void; children: ReactNode; drawer?: boolean; busy?: boolean }) {
-  const [narrow, setNarrow] = useState(false)
+const inspectorViewport = "(max-width: 767px)"
+
+function subscribeToInspectorViewport(update: () => void) {
+  const viewport = matchMedia(inspectorViewport)
+  viewport.addEventListener("change", update)
+  return () => viewport.removeEventListener("change", update)
+}
+
+export function Inspector({ title, close, children, drawer = false, busy = false, revealKey = title }: {
+  title: string; close: () => void; children: ReactNode; drawer?: boolean; busy?: boolean; revealKey?: string
+}) {
+  const narrow = useSyncExternalStore(subscribeToInspectorViewport, () => matchMedia(inspectorViewport).matches, () => null)
+  const modal = drawer || narrow
   const dialog = useRef<HTMLDialogElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    const viewport = matchMedia("(max-width: 767px)")
-    function update() { setNarrow(viewport.matches) }
-    update()
-    viewport.addEventListener("change", update)
-    return () => viewport.removeEventListener("change", update)
-  }, [])
-  const modal = drawer || narrow
-  useEffect(() => {
-    if (modal) {
-      const element = dialog.current
-      element?.showModal()
-      return () => element?.close()
-    }
+  const closing = useRef(false)
+
+  useLayoutEffect(() => {
+    if (modal === null) return
     const previous = document.activeElement
-    closeRef.current?.focus()
-    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus() }
+    const element = dialog.current
+    closing.current = false
+    if (element && !element.open) element.showModal()
+    closeRef.current?.focus({ preventScroll: true })
+    return () => {
+      if (element?.open) element.close()
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
+    }
   }, [modal])
+
+  useLayoutEffect(() => {
+    if (modal !== false) return
+    const button = closeRef.current
+    if (!button) return
+    const bounds = button.getBoundingClientRect()
+    if (bounds.top < 0 || bounds.bottom > window.innerHeight) {
+      button.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" })
+      button.focus({ preventScroll: true })
+    }
+  }, [modal, revealKey])
+
+  function dismiss() {
+    if (busy || closing.current) return
+    closing.current = true
+    close()
+  }
+
+  if (modal === null) return null
   const content = <>
-    <header><h2>{title}</h2><button ref={closeRef} type="button" className="icon-button" aria-label="Fermer le panneau" disabled={busy} onClick={close}><X size={20} aria-hidden /></button></header>
+    <header><h2>{title}</h2><button ref={closeRef} type="button" className="icon-button" aria-label="Fermer le panneau" disabled={busy} onClick={dismiss}><X size={20} aria-hidden /></button></header>
     <div className="inspector-body">{children}</div>
   </>
   return modal
-    ? <dialog ref={dialog} className={drawer ? "inspector-sheet drawer-sheet" : "inspector-sheet"} aria-label={title} onCancel={event => { event.preventDefault(); if (!busy) close() }}>{content}</dialog>
-    : <aside className="inspector-side" aria-label={title} onKeyDown={event => { if (event.key === "Escape") close() }}>{content}</aside>
+    ? <dialog ref={dialog} className={drawer ? "inspector-sheet drawer-sheet" : "inspector-sheet"} aria-label={title} onCancel={event => {
+      event.preventDefault()
+      dismiss()
+    }}>{content}</dialog>
+    : <aside className="inspector-side" aria-label={title} onKeyDown={event => {
+      if (event.key === "Escape") { event.preventDefault(); dismiss() }
+    }}>{content}</aside>
 }
 
 export function MarkedText({ text, ranges }: { text: string; ranges: { start?: number | null; end?: number | null }[] }) {

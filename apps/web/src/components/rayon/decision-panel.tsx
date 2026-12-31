@@ -1,6 +1,8 @@
 "use client"
 
+import { Select } from "@/components/workbench/form-controls"
 import { useRef, useState } from "react"
+import { formatFindingReason, formatSignedCents } from "@/lib/presentation-fr"
 import { apiRequest, formatCents, jsonRequest } from "@/lib/api"
 import { ActionError, Status, useAction } from "../workbench/controls"
 import { actions, findingAction, findingLabels, outcomes, type Audit, type Finding, type Observation } from "./types"
@@ -20,10 +22,10 @@ export function FindingEvidence({ audit, finding, observation }: { audit: Audit;
         <div><dt>Étiquette observée</dt><dd>{formatCents(observed)}</dd></div>
         <div><dt>Prix attendu lors de la capture</dt><dd>{formatCents(expected)}</dd></div>
         {delta !== null && <div className="price-delta" data-direction={delta > 0 ? "higher" : delta < 0 ? "lower" : "equal"}>
-          <dt>Écart</dt><dd>{delta > 0 ? "+" : ""}{formatCents(delta)}</dd>
+          <dt>Écart</dt><dd>{formatSignedCents(delta)}</dd>
         </div>}
       </dl>
-      <p>{finding.reason}</p>
+      <p>{formatFindingReason(finding.reason)}</p>
       {finding.decision && <p><Status tone="ok">{outcomes[finding.decision] ?? finding.decision}</Status> {finding.decisionReason}</p>}
     </>}
     {observation?.promoText && <p>Condition lue · {observation.promoText}</p>}
@@ -40,6 +42,8 @@ export function DecisionPanel({ audit, endpoint, etag, selected, select, refresh
 }) {
   const unresolved = audit.findings?.filter(item => !item.decision && item.issue !== "OK") ?? []
   const [decisions, setDecisions] = useState<Record<string, Decision>>({})
+  const [validationError, setValidationError] = useState("")
+  const outcomeRef = useRef<HTMLSelectElement>(null)
   const action = useAction()
   const key = useRef<{ request: string; id: string } | null>(null)
   const complete = unresolved.length > 0 && unresolved.every(item => decisions[item.id])
@@ -49,24 +53,33 @@ export function DecisionPanel({ audit, endpoint, etag, selected, select, refresh
     <h2>Décisions de revue</h2>
     <p>{unresolved.filter(item => decisions[item.id]).length} / {unresolved.length} écarts traités</p>
     <div className="finding-list">
-      {unresolved.map(item => <button key={item.id} type="button" aria-pressed={selected?.id === item.id} onClick={() => select(item)}>
+      {unresolved.map(item => <button key={item.id} type="button" aria-pressed={selected?.id === item.id} onClick={() => { setValidationError(""); select(item) }}>
         {findingLabels[item.issue] ?? "Écart"}{decisions[item.id] ? ` · ${outcomes[decisions[item.id].outcome]}` : ""}
       </button>)}
     </div>
-    {editable && <form key={selected.id} className="work-form" onSubmit={event => {
+    {editable && <form key={selected.id} className="work-form" noValidate onSubmit={event => {
       event.preventDefault()
       const form = new FormData(event.currentTarget)
-      const outcome = form.get("outcome") as Decision["outcome"]
+      const outcome = String(form.get("outcome") ?? "") as Decision["outcome"] | ""
+      if (!outcome) {
+        setValidationError("Sélectionnez une décision pour cet écart.")
+        outcomeRef.current?.focus()
+        return
+      }
+      setValidationError("")
       const reason = String(form.get("reason")).trim()
       const decision: Decision = { findingId: selected.id, outcome, ...(reason && { reason }) }
       if (outcome === "CONFIRMED" && findingAction[selected.issue]) decision.action = findingAction[selected.issue]
       setDecisions(current => ({ ...current, [selected.id]: decision }))
     }}>
-      <label>Décision pour cet écart <select name="outcome" defaultValue={decisions[selected.id]?.outcome ?? ""} required>
+      <label>Décision pour cet écart <Select ref={outcomeRef} name="outcome" defaultValue={decisions[selected.id]?.outcome ?? ""} required
+        aria-invalid={Boolean(validationError) || undefined} aria-describedby={validationError ? "decision-outcome-error" : undefined}
+        onChange={() => setValidationError("")}>
         <option value="" disabled>Choisir une décision</option><option value="CONFIRMED">Confirmer</option><option value="DISMISSED">Écarter</option>
-      </select></label>
+      </Select></label>
+      {validationError && <p id="decision-outcome-error" className="validation-error" role="alert">{validationError}</p>}
       {findingAction[selected.issue] && <p>Action si l’écart est confirmé · {actions[findingAction[selected.issue]]}</p>}
-      <label>Commentaire <input name="reason" defaultValue={decisions[selected.id]?.reason} maxLength={1000} /></label>
+      <label>Commentaire <input name="reason" placeholder="Ex. : L’étiquette correspond à une ancienne offre" defaultValue={decisions[selected.id]?.reason} maxLength={1000} /></label>
       <button type="submit" disabled={action.pending}>Enregistrer la décision</button>
     </form>}
     <button type="button" className="primary" disabled={!complete || !etag || action.pending} onClick={() => void action.run(async () => {
